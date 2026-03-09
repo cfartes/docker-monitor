@@ -24,13 +24,19 @@ Use o script `deploy_vps.sh`:
    - `chmod +x deploy_vps.sh`
 2. Rode o deploy:
    - `./deploy_vps.sh`
+   - para este dominio: `APP_DOMAIN=monitor.nexusdataanalytics.tech APP_SCHEME=https ./deploy_vps.sh`
 
 Portas padrao:
-- frontend: `8080`
+- frontend: `8080` (para uso atras de proxy reverso/Caddy)
 - backend local: `18000` (bind apenas em `127.0.0.1`)
 
 Portas customizadas:
 - `FRONTEND_PORT=9090 BACKEND_PORT=19000 ./deploy_vps.sh`
+
+Integracao com Caddy (padrao do script):
+- `CADDY_CONTAINER=iaops-caddy`
+- `CADDY_NETWORK=iaops-intelligence_default`
+- `CONNECT_TO_CADDY_NETWORK=true`
 
 Depois do deploy:
 - Dashboard: `http://SEU_IP:FRONTEND_PORT`

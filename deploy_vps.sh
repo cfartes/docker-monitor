@@ -7,8 +7,13 @@ cd "$ROOT_DIR"
 BACKEND_ENV_FILE="$ROOT_DIR/backend/.env"
 BACKEND_ENV_EXAMPLE="$ROOT_DIR/backend/.env.example"
 
+APP_DOMAIN="${APP_DOMAIN:-monitor.nexusdataanalytics.tech}"
+APP_SCHEME="${APP_SCHEME:-https}"
 FRONTEND_PORT="${FRONTEND_PORT:-8080}"
 BACKEND_PORT="${BACKEND_PORT:-18000}"
+CADDY_CONTAINER="${CADDY_CONTAINER:-iaops-caddy}"
+CADDY_NETWORK="${CADDY_NETWORK:-iaops-intelligence_default}"
+CONNECT_TO_CADDY_NETWORK="${CONNECT_TO_CADDY_NETWORK:-true}"
 
 log() {
   printf '[deploy] %s\n' "$1"
@@ -59,9 +64,52 @@ ensure_api_token() {
   fi
 }
 
+set_cors_origins() {
+  if [[ -z "${APP_DOMAIN}" ]]; then
+    log "APP_DOMAIN vazio; mantendo CORS_ORIGINS atual."
+    return
+  fi
+
+  local cors_value
+  cors_value="[\"${APP_SCHEME}://${APP_DOMAIN}\",\"http://${APP_DOMAIN}\"]"
+
+  if grep -qE '^CORS_ORIGINS=' "$BACKEND_ENV_FILE"; then
+    sed -i "s|^CORS_ORIGINS=.*$|CORS_ORIGINS=${cors_value}|" "$BACKEND_ENV_FILE"
+  else
+    printf '\nCORS_ORIGINS=%s\n' "$cors_value" >>"$BACKEND_ENV_FILE"
+  fi
+
+  log "CORS_ORIGINS ajustado para o dominio ${APP_DOMAIN}."
+}
+
 deploy_stack() {
   log "Subindo stack com Docker Compose..."
   FRONTEND_PORT="$FRONTEND_PORT" BACKEND_PORT="$BACKEND_PORT" docker compose up -d --build
+}
+
+connect_frontend_to_caddy_network() {
+  if [[ "$CONNECT_TO_CADDY_NETWORK" != "true" ]]; then
+    log "Conexao automatica com rede do Caddy desativada (CONNECT_TO_CADDY_NETWORK=false)."
+    return
+  fi
+
+  if ! docker ps --format '{{.Names}}' | grep -qx "$CADDY_CONTAINER"; then
+    log "Container do Caddy nao encontrado ($CADDY_CONTAINER). Pulando conexao de rede."
+    return
+  fi
+
+  if ! docker network inspect "$CADDY_NETWORK" >/dev/null 2>&1; then
+    log "Rede do Caddy nao encontrada ($CADDY_NETWORK). Pulando conexao de rede."
+    return
+  fi
+
+  if docker inspect docker-monitor-frontend --format '{{json .NetworkSettings.Networks}}' | grep -q "\"$CADDY_NETWORK\""; then
+    log "Frontend ja conectado na rede $CADDY_NETWORK."
+    return
+  fi
+
+  docker network connect "$CADDY_NETWORK" docker-monitor-frontend
+  log "Frontend conectado na rede do Caddy: $CADDY_NETWORK."
 }
 
 show_status() {
@@ -89,8 +137,20 @@ health_check() {
 print_summary() {
   log "Deploy concluido."
   printf '\nAcesso:\n'
-  printf '  Dashboard: http://SEU_IP:%s\n' "$FRONTEND_PORT"
+  if [[ -n "${APP_DOMAIN}" ]]; then
+    printf '  Dashboard: %s://%s\n' "$APP_SCHEME" "$APP_DOMAIN"
+  else
+    printf '  Dashboard: http://SEU_IP:%s\n' "$FRONTEND_PORT"
+  fi
+  printf '  Frontend local: http://127.0.0.1:%s\n' "$FRONTEND_PORT"
   printf '  API (local): http://127.0.0.1:%s/api/health\n\n' "$BACKEND_PORT"
+
+  if [[ "$CONNECT_TO_CADDY_NETWORK" == "true" ]]; then
+    printf 'Bloco sugerido para Caddyfile:\n'
+    printf '%s {\n' "$APP_DOMAIN"
+    printf '    reverse_proxy docker-monitor-frontend:80\n'
+    printf '}\n\n'
+  fi
 }
 
 main() {
@@ -101,7 +161,9 @@ main() {
 
   ensure_backend_env
   ensure_api_token
+  set_cors_origins
   deploy_stack
+  connect_frontend_to_caddy_network
   show_status
   health_check
   print_summary
