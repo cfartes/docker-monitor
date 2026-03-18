@@ -108,6 +108,20 @@ detect_traefik_network_if_missing() {
   fi
 }
 
+detect_traefik_constraint_label_if_missing() {
+  local container current cmd detected
+  container="$(read_env_value "$PROD_ENV_FILE" "MONITOR_TRAEFIK_CONTAINER")"
+  current="$(read_env_value "$PROD_ENV_FILE" "MONITOR_TRAEFIK_CONSTRAINT_LABEL")"
+  [[ -n "$current" ]] && return
+
+  cmd="$(docker inspect "$container" --format '{{join .Config.Cmd " "}}' 2>/dev/null || true)"
+  detected="$(printf '%s' "$cmd" | sed -n "s/.*providers\\.docker\\.constraints=Label(`traefik\\.constraint-label`,`\\([^`]*\\)`).*/\\1/p")"
+  if [[ -n "$detected" ]]; then
+    upsert_env_value "$PROD_ENV_FILE" "MONITOR_TRAEFIK_CONSTRAINT_LABEL" "$detected"
+    log "Constraint label do Traefik detectado: $detected"
+  fi
+}
+
 ensure_backend_settings() {
   local domain token
   domain="$(read_env_value "$PROD_ENV_FILE" "MONITOR_DOMAIN")"
@@ -171,6 +185,7 @@ main() {
   normalize_prod_env
   maybe_git_pull
   detect_traefik_network_if_missing
+  detect_traefik_constraint_label_if_missing
   ensure_backend_settings
   compose_up
   health_check

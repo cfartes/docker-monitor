@@ -3,6 +3,7 @@ services:
     ports: !reset []
     labels:
       - "traefik.enable=true"
+      - "traefik.constraint-label=${MONITOR_TRAEFIK_CONSTRAINT_LABEL:-}"
       - "traefik.http.routers.docker-monitor.rule=Host(`${MONITOR_DOMAIN}`)"
       - "traefik.http.routers.docker-monitor.entrypoints=websecure"
       - "traefik.http.routers.docker-monitor.tls=true"
