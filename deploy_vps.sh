@@ -73,6 +73,11 @@ normalize_prod_env() {
     upsert_env_value "$PROD_ENV_FILE" "MONITOR_TRAEFIK_CERTRESOLVER" "letsencrypt"
   fi
 
+  upsert_env_value "$PROD_ENV_FILE" "MONITOR_TRAEFIK_NETWORK" "$(read_env_value "$PROD_ENV_FILE" "MONITOR_TRAEFIK_NETWORK")"
+  if [[ -z "$(read_env_value "$PROD_ENV_FILE" "MONITOR_TRAEFIK_NETWORK")" ]]; then
+    upsert_env_value "$PROD_ENV_FILE" "MONITOR_TRAEFIK_NETWORK" "traefik-public"
+  fi
+
   upsert_env_value "$PROD_ENV_FILE" "MONITOR_AUTO_GIT_PULL" "$(read_env_value "$PROD_ENV_FILE" "MONITOR_AUTO_GIT_PULL")"
   if [[ -z "$(read_env_value "$PROD_ENV_FILE" "MONITOR_AUTO_GIT_PULL")" ]]; then
     upsert_env_value "$PROD_ENV_FILE" "MONITOR_AUTO_GIT_PULL" "1"
@@ -108,18 +113,14 @@ detect_traefik_network_if_missing() {
   fi
 }
 
-detect_traefik_constraint_label_if_missing() {
-  local container current cmd detected
-  container="$(read_env_value "$PROD_ENV_FILE" "MONITOR_TRAEFIK_CONTAINER")"
-  current="$(read_env_value "$PROD_ENV_FILE" "MONITOR_TRAEFIK_CONSTRAINT_LABEL")"
-  [[ -n "$current" ]] && return
-
-  cmd="$(docker inspect "$container" --format '{{join .Config.Cmd " "}}' 2>/dev/null || true)"
-  detected="$(printf '%s' "$cmd" | sed -n 's/.*providers\.docker\.constraints=Label(`traefik\.constraint-label`,`\([^`]*\)`).*/\1/p')"
-  if [[ -n "$detected" ]]; then
-    upsert_env_value "$PROD_ENV_FILE" "MONITOR_TRAEFIK_CONSTRAINT_LABEL" "$detected"
-    log "Constraint label do Traefik detectado: $detected"
+ensure_traefik_network_exists() {
+  local network
+  network="$(read_env_value "$PROD_ENV_FILE" "MONITOR_TRAEFIK_NETWORK")"
+  if docker network inspect "$network" >/dev/null 2>&1; then
+    return
   fi
+  log "Rede Traefik '$network' nao encontrada. Criando..."
+  docker network create "$network" >/dev/null
 }
 
 ensure_backend_settings() {
@@ -185,7 +186,7 @@ main() {
   normalize_prod_env
   maybe_git_pull
   detect_traefik_network_if_missing
-  detect_traefik_constraint_label_if_missing
+  ensure_traefik_network_exists
   ensure_backend_settings
   compose_up
   health_check

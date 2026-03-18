@@ -31,8 +31,8 @@ Arquivos usados no deploy:
 Variaveis de `.env.prod`:
 - `MONITOR_DOMAIN` (padrao: `monitor.nexusdataanalytics.tech`)
 - `MONITOR_TRAEFIK_CONTAINER` (padrao: `traefik-1vlh-traefik-1`)
+- `MONITOR_TRAEFIK_NETWORK` (padrao: `traefik-public`)
 - `MONITOR_TRAEFIK_CERTRESOLVER` (padrao: `letsencrypt`)
-- `MONITOR_TRAEFIK_CONSTRAINT_LABEL` (opcional; auto-detectado quando o Traefik usa constraints)
 - `BACKEND_PORT` (padrao: `18000`, bind local)
 
 Depois do deploy:
