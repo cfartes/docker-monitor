@@ -1,6 +1,6 @@
 services:
   frontend:
-    ports:
+    ports: !reset
       - "127.0.0.1:8088:80"
     networks:
       - default
