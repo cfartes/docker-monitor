@@ -7,15 +7,17 @@ services:
     labels:
       - "traefik.enable=true"
       - "traefik.docker.network=${MONITOR_TRAEFIK_NETWORK:-traefik-public}"
-      - "traefik.http.routers.docker-monitor.rule=Host(`${MONITOR_DOMAIN}`)"
-      - "traefik.http.routers.docker-monitor.entrypoints=websecure"
-      - "traefik.http.routers.docker-monitor.tls=true"
-      - "traefik.http.routers.docker-monitor.tls.certresolver=${MONITOR_TRAEFIK_CERTRESOLVER:-letsencrypt}"
-      - "traefik.http.services.docker-monitor.loadbalancer.server.port=80"
-      - "traefik.http.routers.docker-monitor-http.rule=Host(`${MONITOR_DOMAIN}`)"
-      - "traefik.http.routers.docker-monitor-http.entrypoints=web"
-      - "traefik.http.routers.docker-monitor-http.middlewares=docker-monitor-https-redirect"
-      - "traefik.http.middlewares.docker-monitor-https-redirect.redirectscheme.scheme=https"
+      - "traefik.http.routers.monitor-nexus.rule=Host(`${MONITOR_DOMAIN}`)"
+      - "traefik.http.routers.monitor-nexus.entrypoints=websecure"
+      - "traefik.http.routers.monitor-nexus.tls=true"
+      - "traefik.http.routers.monitor-nexus.tls.certresolver=${MONITOR_TRAEFIK_CERTRESOLVER:-letsencrypt}"
+      - "traefik.http.routers.monitor-nexus.service=monitor-nexus-svc"
+      - "traefik.http.services.monitor-nexus-svc.loadbalancer.server.port=80"
+      - "traefik.http.routers.monitor-nexus-http.rule=Host(`${MONITOR_DOMAIN}`)"
+      - "traefik.http.routers.monitor-nexus-http.entrypoints=web"
+      - "traefik.http.routers.monitor-nexus-http.middlewares=monitor-nexus-https-redirect"
+      - "traefik.http.routers.monitor-nexus-http.service=monitor-nexus-svc"
+      - "traefik.http.middlewares.monitor-nexus-https-redirect.redirectscheme.scheme=https"
 
 networks:
   traefik-public:
