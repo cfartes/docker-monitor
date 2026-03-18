@@ -115,7 +115,7 @@ detect_traefik_constraint_label_if_missing() {
   [[ -n "$current" ]] && return
 
   cmd="$(docker inspect "$container" --format '{{join .Config.Cmd " "}}' 2>/dev/null || true)"
-  detected="$(printf '%s' "$cmd" | sed -n "s/.*providers\\.docker\\.constraints=Label(`traefik\\.constraint-label`,`\\([^`]*\\)`).*/\\1/p")"
+  detected="$(printf '%s' "$cmd" | sed -n 's/.*providers\.docker\.constraints=Label(`traefik\.constraint-label`,`\([^`]*\)`).*/\1/p')"
   if [[ -n "$detected" ]]; then
     upsert_env_value "$PROD_ENV_FILE" "MONITOR_TRAEFIK_CONSTRAINT_LABEL" "$detected"
     log "Constraint label do Traefik detectado: $detected"
