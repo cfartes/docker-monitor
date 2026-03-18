@@ -1,6 +1,7 @@
 services:
   frontend:
-    ports: !reset []
+    ports:
+      - "127.0.0.1:8088:80"
     networks:
       - default
       - traefik-public
@@ -13,11 +14,6 @@ services:
       - "traefik.http.routers.dockermonitor-websecure.tls.certresolver=${MONITOR_TRAEFIK_CERTRESOLVER:-letsencrypt}"
       - "traefik.http.routers.dockermonitor-websecure.service=dockermonitor-svc"
       - "traefik.http.services.dockermonitor-svc.loadbalancer.server.port=80"
-      - "traefik.http.routers.dockermonitor-web.rule=Host(`${MONITOR_DOMAIN}`)"
-      - "traefik.http.routers.dockermonitor-web.entrypoints=web"
-      - "traefik.http.routers.dockermonitor-web.middlewares=dockermonitor-https-redirect"
-      - "traefik.http.routers.dockermonitor-web.service=dockermonitor-svc"
-      - "traefik.http.middlewares.dockermonitor-https-redirect.redirectscheme.scheme=https"
 
 networks:
   traefik-public:
