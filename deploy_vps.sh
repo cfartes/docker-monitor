@@ -40,6 +40,12 @@ ensure_env_files() {
   fi
 }
 
+normalize_line_endings() {
+  local file="$1"
+  [[ -f "$file" ]] || return
+  sed -i 's/\r$//' "$file"
+}
+
 read_env_value() {
   local file="$1"
   local key="$2"
@@ -183,6 +189,8 @@ main() {
   ensure_command openssl
   ensure_docker_compose
   ensure_env_files
+  normalize_line_endings "$PROD_ENV_FILE"
+  normalize_line_endings "$BACKEND_ENV_FILE"
   normalize_prod_env
   maybe_git_pull
   detect_traefik_network_if_missing
