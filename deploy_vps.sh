@@ -4,23 +4,17 @@ set -Eeuo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT_DIR"
 
+PROD_ENV_FILE="$ROOT_DIR/.env.prod"
+PROD_ENV_EXAMPLE="$ROOT_DIR/.env.prod.example"
 BACKEND_ENV_FILE="$ROOT_DIR/backend/.env"
 BACKEND_ENV_EXAMPLE="$ROOT_DIR/backend/.env.example"
 
-APP_DOMAIN="${APP_DOMAIN:-monitor.nexusdataanalytics.tech}"
-APP_SCHEME="${APP_SCHEME:-https}"
-FRONTEND_PORT="${FRONTEND_PORT:-8080}"
-BACKEND_PORT="${BACKEND_PORT:-18000}"
-CADDY_CONTAINER="${CADDY_CONTAINER:-iaops-caddy}"
-CADDY_NETWORK="${CADDY_NETWORK:-iaops-intelligence_default}"
-CONNECT_TO_CADDY_NETWORK="${CONNECT_TO_CADDY_NETWORK:-true}"
-
 log() {
-  printf '[deploy] %s\n' "$1"
+  printf '[prod] %s\n' "$1"
 }
 
 fail() {
-  printf '[deploy][erro] %s\n' "$1" >&2
+  printf '[prod][erro] %s\n' "$1" >&2
   exit 1
 }
 
@@ -29,142 +23,167 @@ ensure_command() {
 }
 
 ensure_docker_compose() {
-  if docker compose version >/dev/null 2>&1; then
-    return
-  fi
-  fail "Docker Compose plugin nao encontrado. Instale o Compose v2."
+  docker compose version >/dev/null 2>&1 || fail "Docker Compose plugin nao encontrado."
 }
 
-ensure_backend_env() {
+ensure_env_files() {
+  if [[ ! -f "$PROD_ENV_FILE" ]]; then
+    [[ -f "$PROD_ENV_EXAMPLE" ]] || fail "Arquivo base nao encontrado: .env.prod.example"
+    cp "$PROD_ENV_EXAMPLE" "$PROD_ENV_FILE"
+    log ".env.prod criado a partir de .env.prod.example."
+  fi
+
   if [[ ! -f "$BACKEND_ENV_FILE" ]]; then
     [[ -f "$BACKEND_ENV_EXAMPLE" ]] || fail "Arquivo base nao encontrado: backend/.env.example"
     cp "$BACKEND_ENV_EXAMPLE" "$BACKEND_ENV_FILE"
-    log "Arquivo backend/.env criado a partir do exemplo."
+    log "backend/.env criado a partir de backend/.env.example."
   fi
 }
 
-ensure_api_token() {
-  local current_token
-  current_token="$(grep -E '^API_AUTH_TOKEN=' "$BACKEND_ENV_FILE" | sed 's/^API_AUTH_TOKEN=//')"
+read_env_value() {
+  local file="$1"
+  local key="$2"
+  grep -E "^${key}=" "$file" | tail -n1 | cut -d'=' -f2- | tr -d '\r' || true
+}
 
-  if [[ -z "${current_token}" || "${current_token}" == "change-me" ]]; then
-    local generated
-    generated="$(openssl rand -hex 24)"
-
-    if grep -qE '^API_AUTH_TOKEN=' "$BACKEND_ENV_FILE"; then
-      sed -i "s|^API_AUTH_TOKEN=.*$|API_AUTH_TOKEN=${generated}|" "$BACKEND_ENV_FILE"
-    else
-      printf '\nAPI_AUTH_TOKEN=%s\n' "$generated" >>"$BACKEND_ENV_FILE"
-    fi
-
-    log "API_AUTH_TOKEN atualizado automaticamente."
-    log "Token atual: ${generated}"
+upsert_env_value() {
+  local file="$1"
+  local key="$2"
+  local value="$3"
+  if grep -qE "^${key}=" "$file"; then
+    sed -i "s|^${key}=.*$|${key}=${value}|" "$file"
   else
-    log "API_AUTH_TOKEN ja configurado."
+    printf '\n%s=%s\n' "$key" "$value" >>"$file"
   fi
 }
 
-set_cors_origins() {
-  if [[ -z "${APP_DOMAIN}" ]]; then
-    log "APP_DOMAIN vazio; mantendo CORS_ORIGINS atual."
-    return
+normalize_prod_env() {
+  upsert_env_value "$PROD_ENV_FILE" "MONITOR_DOMAIN" "$(read_env_value "$PROD_ENV_FILE" "MONITOR_DOMAIN")"
+  if [[ -z "$(read_env_value "$PROD_ENV_FILE" "MONITOR_DOMAIN")" ]]; then
+    upsert_env_value "$PROD_ENV_FILE" "MONITOR_DOMAIN" "monitor.nexusdataanalytics.tech"
   fi
 
-  local cors_value
-  cors_value="[\"${APP_SCHEME}://${APP_DOMAIN}\",\"http://${APP_DOMAIN}\"]"
-
-  if grep -qE '^CORS_ORIGINS=' "$BACKEND_ENV_FILE"; then
-    sed -i "s|^CORS_ORIGINS=.*$|CORS_ORIGINS=${cors_value}|" "$BACKEND_ENV_FILE"
-  else
-    printf '\nCORS_ORIGINS=%s\n' "$cors_value" >>"$BACKEND_ENV_FILE"
+  upsert_env_value "$PROD_ENV_FILE" "MONITOR_TRAEFIK_CONTAINER" "$(read_env_value "$PROD_ENV_FILE" "MONITOR_TRAEFIK_CONTAINER")"
+  if [[ -z "$(read_env_value "$PROD_ENV_FILE" "MONITOR_TRAEFIK_CONTAINER")" ]]; then
+    upsert_env_value "$PROD_ENV_FILE" "MONITOR_TRAEFIK_CONTAINER" "traefik-1vlh-traefik-1"
   fi
 
-  log "CORS_ORIGINS ajustado para o dominio ${APP_DOMAIN}."
+  upsert_env_value "$PROD_ENV_FILE" "MONITOR_TRAEFIK_CERTRESOLVER" "$(read_env_value "$PROD_ENV_FILE" "MONITOR_TRAEFIK_CERTRESOLVER")"
+  if [[ -z "$(read_env_value "$PROD_ENV_FILE" "MONITOR_TRAEFIK_CERTRESOLVER")" ]]; then
+    upsert_env_value "$PROD_ENV_FILE" "MONITOR_TRAEFIK_CERTRESOLVER" "letsencrypt"
+  fi
+
+  upsert_env_value "$PROD_ENV_FILE" "MONITOR_AUTO_GIT_PULL" "$(read_env_value "$PROD_ENV_FILE" "MONITOR_AUTO_GIT_PULL")"
+  if [[ -z "$(read_env_value "$PROD_ENV_FILE" "MONITOR_AUTO_GIT_PULL")" ]]; then
+    upsert_env_value "$PROD_ENV_FILE" "MONITOR_AUTO_GIT_PULL" "1"
+  fi
+
+  upsert_env_value "$PROD_ENV_FILE" "BACKEND_PORT" "$(read_env_value "$PROD_ENV_FILE" "BACKEND_PORT")"
+  if [[ -z "$(read_env_value "$PROD_ENV_FILE" "BACKEND_PORT")" ]]; then
+    upsert_env_value "$PROD_ENV_FILE" "BACKEND_PORT" "18000"
+  fi
 }
 
-deploy_stack() {
-  log "Subindo stack com Docker Compose..."
-  FRONTEND_PORT="$FRONTEND_PORT" BACKEND_PORT="$BACKEND_PORT" docker compose up -d --build
+maybe_git_pull() {
+  local auto_pull
+  auto_pull="$(read_env_value "$PROD_ENV_FILE" "MONITOR_AUTO_GIT_PULL")"
+  [[ -z "$auto_pull" ]] && auto_pull="1"
+  if [[ "$auto_pull" != "1" ]]; then
+    return
+  fi
+
+  if command -v git >/dev/null 2>&1 && [[ -d ".git" ]]; then
+    log "Atualizando codigo (git fetch/pull --ff-only)..."
+    git fetch --all --prune
+    git pull --ff-only || log "Aviso: git pull nao aplicado (possiveis alteracoes locais)."
+  fi
 }
 
-connect_frontend_to_caddy_network() {
-  if [[ "$CONNECT_TO_CADDY_NETWORK" != "true" ]]; then
-    log "Conexao automatica com rede do Caddy desativada (CONNECT_TO_CADDY_NETWORK=false)."
+detect_traefik_network_if_missing() {
+  local container network
+  container="$(read_env_value "$PROD_ENV_FILE" "MONITOR_TRAEFIK_CONTAINER")"
+  network="$(read_env_value "$PROD_ENV_FILE" "MONITOR_TRAEFIK_NETWORK")"
+  if [[ -n "$network" ]]; then
     return
   fi
 
-  if ! docker ps --format '{{.Names}}' | grep -qx "$CADDY_CONTAINER"; then
-    log "Container do Caddy nao encontrado ($CADDY_CONTAINER). Pulando conexao de rede."
-    return
+  if ! docker ps --format '{{.Names}}' | grep -qx "$container"; then
+    fail "Container Traefik '${container}' nao encontrado. Defina MONITOR_TRAEFIK_NETWORK em .env.prod."
   fi
 
-  if ! docker network inspect "$CADDY_NETWORK" >/dev/null 2>&1; then
-    log "Rede do Caddy nao encontrada ($CADDY_NETWORK). Pulando conexao de rede."
-    return
-  fi
-
-  if docker inspect docker-monitor-frontend --format '{{json .NetworkSettings.Networks}}' | grep -q "\"$CADDY_NETWORK\""; then
-    log "Frontend ja conectado na rede $CADDY_NETWORK."
-    return
-  fi
-
-  docker network connect "$CADDY_NETWORK" docker-monitor-frontend
-  log "Frontend conectado na rede do Caddy: $CADDY_NETWORK."
+  network="$(docker inspect "$container" --format '{{range $k,$v := .NetworkSettings.Networks}}{{println $k}}{{end}}' | head -n1 | tr -d '\r')"
+  [[ -z "$network" ]] && fail "Nao foi possivel detectar rede do Traefik."
+  upsert_env_value "$PROD_ENV_FILE" "MONITOR_TRAEFIK_NETWORK" "$network"
+  log "Rede Traefik detectada automaticamente: $network"
 }
 
-show_status() {
-  log "Status dos servicos:"
-  docker compose ps
+ensure_backend_settings() {
+  local domain token
+  domain="$(read_env_value "$PROD_ENV_FILE" "MONITOR_DOMAIN")"
+  token="$(read_env_value "$BACKEND_ENV_FILE" "API_AUTH_TOKEN")"
+
+  if [[ -z "$token" || "$token" == "change-me" ]]; then
+    token="$(openssl rand -hex 24)"
+    upsert_env_value "$BACKEND_ENV_FILE" "API_AUTH_TOKEN" "$token"
+    log "API_AUTH_TOKEN gerado automaticamente em backend/.env."
+  fi
+
+  upsert_env_value "$BACKEND_ENV_FILE" "CORS_ORIGINS" "[\"https://${domain}\",\"http://${domain}\"]"
+}
+
+compose_up() {
+  log "Subindo stack em modo Traefik..."
+  docker compose --env-file "$PROD_ENV_FILE" -f docker-compose.yml -f docker-compose.traefik.yml up -d --build --remove-orphans
 }
 
 health_check() {
-  local health_url="http://127.0.0.1:${BACKEND_PORT}/api/health"
-  local max_attempts=25
-  local attempt=1
+  local backend_port health_url tries
+  backend_port="$(read_env_value "$PROD_ENV_FILE" "BACKEND_PORT")"
+  health_url="http://127.0.0.1:${backend_port}/api/health"
+  tries=30
 
   log "Aguardando backend ficar saudavel em ${health_url} ..."
-  until curl -fsS "$health_url" >/dev/null 2>&1; do
-    if (( attempt >= max_attempts )); then
-      fail "Backend nao respondeu ao health check apos ${max_attempts} tentativas."
+  for ((i=1; i<=tries; i++)); do
+    if curl -fsS "$health_url" >/dev/null 2>&1; then
+      log "Health check OK."
+      return
     fi
-    attempt=$((attempt + 1))
     sleep 2
   done
-
-  log "Health check OK."
+  fail "Backend nao respondeu no health check."
 }
 
 print_summary() {
+  local domain network resolver token backend_port
+  domain="$(read_env_value "$PROD_ENV_FILE" "MONITOR_DOMAIN")"
+  network="$(read_env_value "$PROD_ENV_FILE" "MONITOR_TRAEFIK_NETWORK")"
+  resolver="$(read_env_value "$PROD_ENV_FILE" "MONITOR_TRAEFIK_CERTRESOLVER")"
+  token="$(read_env_value "$BACKEND_ENV_FILE" "API_AUTH_TOKEN")"
+  backend_port="$(read_env_value "$PROD_ENV_FILE" "BACKEND_PORT")"
+
   log "Deploy concluido."
   printf '\nAcesso:\n'
-  if [[ -n "${APP_DOMAIN}" ]]; then
-    printf '  Dashboard: %s://%s\n' "$APP_SCHEME" "$APP_DOMAIN"
-  else
-    printf '  Dashboard: http://SEU_IP:%s\n' "$FRONTEND_PORT"
-  fi
-  printf '  Frontend local: http://127.0.0.1:%s\n' "$FRONTEND_PORT"
-  printf '  API (local): http://127.0.0.1:%s/api/health\n\n' "$BACKEND_PORT"
-
-  if [[ "$CONNECT_TO_CADDY_NETWORK" == "true" ]]; then
-    printf 'Bloco sugerido para Caddyfile:\n'
-    printf '%s {\n' "$APP_DOMAIN"
-    printf '    reverse_proxy docker-monitor-frontend:80\n'
-    printf '}\n\n'
-  fi
+  printf '  Dashboard: https://%s\n' "$domain"
+  printf '  API local: http://127.0.0.1:%s/api/health\n' "$backend_port"
+  printf '  Token API: %s\n' "$token"
+  printf '\nTraefik:\n'
+  printf '  Container: %s\n' "$(read_env_value "$PROD_ENV_FILE" "MONITOR_TRAEFIK_CONTAINER")"
+  printf '  Rede: %s\n' "$network"
+  printf '  Certresolver: %s\n\n' "$resolver"
 }
 
 main() {
+  log "Inicio do deploy em $(date -u +"%Y-%m-%dT%H:%M:%SZ")"
   ensure_command docker
   ensure_command curl
   ensure_command openssl
   ensure_docker_compose
-
-  ensure_backend_env
-  ensure_api_token
-  set_cors_origins
-  deploy_stack
-  connect_frontend_to_caddy_network
-  show_status
+  ensure_env_files
+  normalize_prod_env
+  maybe_git_pull
+  detect_traefik_network_if_missing
+  ensure_backend_settings
+  compose_up
   health_check
   print_summary
 }

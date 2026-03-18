@@ -1,0 +1,23 @@
+services:
+  frontend:
+    ports: !reset []
+    networks:
+      - default
+      - traefik-public
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=${MONITOR_TRAEFIK_NETWORK:-traefik-public}"
+      - "traefik.http.routers.docker-monitor.rule=Host(`${MONITOR_DOMAIN}`)"
+      - "traefik.http.routers.docker-monitor.entrypoints=websecure"
+      - "traefik.http.routers.docker-monitor.tls=true"
+      - "traefik.http.routers.docker-monitor.tls.certresolver=${MONITOR_TRAEFIK_CERTRESOLVER:-letsencrypt}"
+      - "traefik.http.services.docker-monitor.loadbalancer.server.port=80"
+      - "traefik.http.routers.docker-monitor-http.rule=Host(`${MONITOR_DOMAIN}`)"
+      - "traefik.http.routers.docker-monitor-http.entrypoints=web"
+      - "traefik.http.routers.docker-monitor-http.middlewares=docker-monitor-https-redirect"
+      - "traefik.http.middlewares.docker-monitor-https-redirect.redirectscheme.scheme=https"
+
+networks:
+  traefik-public:
+    external: true
+    name: ${MONITOR_TRAEFIK_NETWORK:-traefik-public}

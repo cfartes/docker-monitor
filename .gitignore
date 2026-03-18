@@ -10,6 +10,7 @@ frontend/dist/
 
 # Env
 .env
+.env.prod
 backend/.env
 backend/data/
 
