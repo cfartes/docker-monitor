@@ -100,21 +100,12 @@ maybe_git_pull() {
 }
 
 detect_traefik_network_if_missing() {
-  local container network
+  local container
   container="$(read_env_value "$PROD_ENV_FILE" "MONITOR_TRAEFIK_CONTAINER")"
-  network="$(read_env_value "$PROD_ENV_FILE" "MONITOR_TRAEFIK_NETWORK")"
-  if [[ -n "$network" ]]; then
-    return
-  fi
 
   if ! docker ps --format '{{.Names}}' | grep -qx "$container"; then
-    fail "Container Traefik '${container}' nao encontrado. Defina MONITOR_TRAEFIK_NETWORK em .env.prod."
+    fail "Container Traefik '${container}' nao encontrado."
   fi
-
-  network="$(docker inspect "$container" --format '{{range $k,$v := .NetworkSettings.Networks}}{{println $k}}{{end}}' | head -n1 | tr -d '\r')"
-  [[ -z "$network" ]] && fail "Nao foi possivel detectar rede do Traefik."
-  upsert_env_value "$PROD_ENV_FILE" "MONITOR_TRAEFIK_NETWORK" "$network"
-  log "Rede Traefik detectada automaticamente: $network"
 }
 
 ensure_backend_settings() {
@@ -154,9 +145,8 @@ health_check() {
 }
 
 print_summary() {
-  local domain network resolver token backend_port
+  local domain resolver token backend_port
   domain="$(read_env_value "$PROD_ENV_FILE" "MONITOR_DOMAIN")"
-  network="$(read_env_value "$PROD_ENV_FILE" "MONITOR_TRAEFIK_NETWORK")"
   resolver="$(read_env_value "$PROD_ENV_FILE" "MONITOR_TRAEFIK_CERTRESOLVER")"
   token="$(read_env_value "$BACKEND_ENV_FILE" "API_AUTH_TOKEN")"
   backend_port="$(read_env_value "$PROD_ENV_FILE" "BACKEND_PORT")"
@@ -168,7 +158,6 @@ print_summary() {
   printf '  Token API: %s\n' "$token"
   printf '\nTraefik:\n'
   printf '  Container: %s\n' "$(read_env_value "$PROD_ENV_FILE" "MONITOR_TRAEFIK_CONTAINER")"
-  printf '  Rede: %s\n' "$network"
   printf '  Certresolver: %s\n\n' "$resolver"
 }
 
