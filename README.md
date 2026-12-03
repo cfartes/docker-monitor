@@ -47,6 +47,23 @@ eventos salvos e a disponibilidade de serviços de banco do mesmo projeto
 Compose. O painel exibe os sinais identificados e o próximo passo para cada
 um. O diagnóstico é somente leitura e não envia os logs brutos ao navegador.
 
+## Configuração da IA
+
+Em **Configurar IA**, escolha OpenAI, Anthropic (Claude) ou Google Gemini,
+informe uma chave de API e clique em **Buscar modelos**. Selecione um modelo
+da lista e clique em **Salvar configuração**. O último provedor salvo fica
+ativo. A chave e o modelo ficam salvos por provedor, e o campo de chave vazio
+reutiliza a credencial já cadastrada.
+
+A configuração exige o `API_AUTH_TOKEN` do painel. As chaves ficam em um SQLite
+separado, junto ao banco de histórico no volume persistente do backend, com
+permissão `0600` no Linux. A API do painel não devolve as chaves.
+
+Em **Analisar → Analisar com IA**, o backend envia ao provedor ativo um resumo
+dos sinais reconhecidos, com o nome do container e os eventos recentes. Logs
+brutos e credenciais ficam fora do resumo. A recomendação aparece no painel
+para revisão e nenhuma ação é executada por essa consulta.
+
 ## Recursos da VPS
 
 Os cards mostram o uso total de CPU, a RAM em uso e o espaço usado no
@@ -112,6 +129,8 @@ reconstrói a stack existente e verifica a saúde da API. A configuração em
 - `GET /api/host/resources`
 - `GET /api/timeline?limit=50` (aceita `container_id` para filtrar)
 - `GET /api/containers/{container_id}/diagnosis`
+- `GET /api/ai/settings` e `PUT /api/ai/settings`
+- `POST /api/ai/models` e `POST /api/ai/diagnosis/{container_id}`
 - `POST /api/containers/{container_id}/start`
 - `POST /api/containers/{container_id}/stop`
 - `POST /api/containers/{container_id}/restart`

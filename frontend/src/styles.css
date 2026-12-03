@@ -532,6 +532,41 @@ button:disabled {
   font-size: 0.82rem;
 }
 
+.ai-settings-form {
+  display: grid;
+  gap: 7px;
+  margin-top: 14px;
+}
+
+.ai-settings-form label {
+  margin-top: 4px;
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+.ai-settings-form select {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+
+.ai-settings-form button {
+  justify-self: start;
+}
+
+.ai-notice {
+  margin-top: 10px;
+}
+
+.ai-recommendation p {
+  white-space: pre-wrap;
+}
+
 .history-list {
   display: grid;
   gap: 8px;

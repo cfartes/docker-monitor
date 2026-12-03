@@ -7,6 +7,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from requests.exceptions import RequestException
 
 from .action_history import ActionHistoryService
+from .ai_settings import (
+    AIRecommendation, AISettings, AISettingsStore, ModelOption, ModelRequest, ProviderError, SaveSettings,
+    generate_recommendation, list_models,
+)
 from .config import get_settings
 from .container_diagnosis import analyze_container
 from .docker_events import DockerEventCollector
@@ -64,6 +68,63 @@ def require_auth(authorization: str | None = Header(default=None)) -> None:
     expected = settings.api_auth_token.strip()
     if incoming != expected:
         raise HTTPException(status_code=401, detail="Nao autorizado")
+
+
+def require_ai_auth(authorization: str | None = Header(default=None)) -> None:
+    if not settings.api_auth_token.strip():
+        raise HTTPException(status_code=503, detail="Configure o API_AUTH_TOKEN na VPS para habilitar a IA.")
+    require_auth(authorization)
+
+
+def model_request_key(store: AISettingsStore, request: ModelRequest) -> str:
+    key = request.api_key.get_secret_value().strip() if request.api_key else ""
+    key = key or store.find_key(request.provider)
+    if not key or len(key) > 4096 or not key.isascii() or not key.isprintable() or " " in key:
+        raise HTTPException(status_code=422, detail="Informe uma chave de API válida para o provedor.")
+    return key
+
+
+@app.get("/api/ai/settings", response_model=AISettings, dependencies=[Depends(require_ai_auth)])
+def get_ai_settings() -> AISettings:
+    return AISettingsStore().public_settings()
+
+
+@app.post("/api/ai/models", response_model=list[ModelOption], dependencies=[Depends(require_ai_auth)])
+def get_ai_models(request: ModelRequest) -> list[ModelOption]:
+    key = model_request_key(AISettingsStore(), request)
+    try:
+        return list_models(request.provider, key)
+    except ProviderError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.put("/api/ai/settings", response_model=AISettings, dependencies=[Depends(require_ai_auth)])
+def save_ai_settings(request: SaveSettings) -> AISettings:
+    store = AISettingsStore()
+    key = model_request_key(store, request)
+    try:
+        models = list_models(request.provider, key)
+    except ProviderError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    if not any(model.id == request.model for model in models):
+        raise HTTPException(status_code=422, detail="O modelo selecionado não está disponível com essa chave.")
+    return store.save(request.provider, request.model, key)
+
+
+@app.post(
+    "/api/ai/diagnosis/{container_id}",
+    response_model=AIRecommendation,
+    dependencies=[Depends(require_ai_auth)],
+)
+def get_ai_recommendation(container_id: str) -> AIRecommendation:
+    credentials = AISettingsStore().active_credentials()
+    if not credentials:
+        raise HTTPException(status_code=409, detail="Salve um provedor e um modelo em Configurar IA.")
+    diagnosis = get_container_diagnosis(container_id)
+    try:
+        return generate_recommendation(*credentials, diagnosis)
+    except ProviderError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @app.get("/api/health")

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import HostResources from "./HostResources.jsx";
 import DiagnosisDialog from "./DiagnosisDialog.jsx";
+import AISettingsDialog from "./AISettingsDialog.jsx";
 
 const REFRESH_INTERVAL_MS = 10000;
 const TOKEN_KEY = "docker_monitor_token";
@@ -199,6 +200,7 @@ export default function App() {
   const [containers, setContainers] = useState([]);
   const [timelineContainer, setTimelineContainer] = useState(null);
   const [diagnosisContainer, setDiagnosisContainer] = useState(null);
+  const [showAISettings, setShowAISettings] = useState(false);
   const [refreshRevision, setRefreshRevision] = useState(0);
   const timelineHeading = useRef(null);
   const [loading, setLoading] = useState(true);
@@ -408,6 +410,7 @@ export default function App() {
             <p>Monitoramento e controle operacional dos servicos Docker</p>
           </div>
           <div className="topbar-actions">
+            <button type="button" className="view-btn" onClick={() => setShowAISettings(true)}>Configurar IA</button>
             <button
               type="button"
               className={viewMode === "grid" ? "view-btn active" : "view-btn"}
@@ -615,6 +618,7 @@ export default function App() {
           onClose={() => setDiagnosisContainer(null)}
         />
       )}
+      {showAISettings && <AISettingsDialog token={token} onClose={() => setShowAISettings(false)} />}
     </main>
   );
 }

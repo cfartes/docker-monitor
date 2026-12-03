@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from "react";
+import { requestAI } from "./aiApi.js";
 
 export default function DiagnosisDialog({ container, token, eventLabels, onClose }) {
   const dialogRef = useRef(null);
+  const aiRequest = useRef(null);
   const [diagnosis, setDiagnosis] = useState(null);
   const [error, setError] = useState("");
+  const [ai, setAI] = useState({ pending: false, result: null, error: "" });
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -32,8 +35,23 @@ export default function DiagnosisDialog({ container, token, eventLabels, onClose
     }
 
     loadDiagnosis();
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      aiRequest.current?.abort();
+    };
   }, [container.id, token]);
+
+  async function analyzeWithAI() {
+    const controller = new AbortController();
+    aiRequest.current = controller;
+    setAI({ pending: true, result: null, error: "" });
+    try {
+      const result = await requestAI(`diagnosis/${encodeURIComponent(container.id)}`, token, controller.signal, "POST");
+      if (!controller.signal.aborted) setAI({ pending: false, result, error: "" });
+    } catch (requestError) {
+      if (!controller.signal.aborted) setAI({ pending: false, result: null, error: requestError.message });
+    }
+  }
 
   return (
     <dialog ref={dialogRef} className="diagnosis-dialog panel" aria-labelledby="diagnosis-title" onClose={onClose}>
@@ -64,6 +82,20 @@ export default function DiagnosisDialog({ container, token, eventLabels, onClose
             <p>Nenhuma causa identificada. Confira os eventos e se o estado atual é esperado para esse serviço.</p>
           )}
           {!diagnosis.logs_available && <p className="meta">Sem saída recente do container disponível para análise.</p>}
+          <section className="diagnosis-events ai-recommendation" aria-label="Análise com IA">
+            <button type="button" className="view-btn" disabled={ai.pending} onClick={analyzeWithAI}>
+              {ai.pending ? "Consultando a IA..." : "Analisar com IA"}
+            </button>
+            <p className="meta">Envia um resumo do diagnóstico ao provedor configurado.</p>
+            {ai.error && <p className="error" role="alert">{ai.error}</p>}
+            {ai.result && (
+              <div className="card">
+                <h3>Recomendação da IA</h3>
+                <p className="meta">{ai.result.model}</p>
+                <p>{ai.result.analysis}</p>
+              </div>
+            )}
+          </section>
           <section className="diagnosis-events" aria-label="Eventos recentes">
             <h3>Eventos recentes</h3>
             {diagnosis.recent_events.length > 0 ? (
