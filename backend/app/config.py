@@ -11,6 +11,8 @@ class Settings(BaseSettings):
     containers_show_stopped: bool = True
     api_auth_token: str = ""
     action_history_db_path: str = "data/actions.db"
+    host_proc_path: str = "/host/proc"
+    host_disk_path: str = "/host/disk"
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 

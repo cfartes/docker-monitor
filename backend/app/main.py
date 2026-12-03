@@ -1,15 +1,35 @@
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from .action_history import ActionHistoryService
 from .config import get_settings
+from .docker_events import DockerEventCollector
 from .docker_service import DockerService
-from .schemas import ActionLog, ContainerActionResponse, ContainerInfo
+from .host_resources import HostResourceCollector
+from .schemas import ActionLog, ContainerActionResponse, ContainerInfo, HostResourcesResponse, TimelineResponse
 
 settings = get_settings()
-app = FastAPI(title=settings.app_name)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    collector = DockerEventCollector()
+    app.state.event_collector = collector
+    resources = HostResourceCollector()
+    app.state.host_resources = resources
+    collector.start()
+    resources.start()
+    try:
+        yield
+    finally:
+        resources.stop()
+        collector.stop()
+
+
+app = FastAPI(title=settings.app_name, lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -46,6 +66,11 @@ def health() -> dict[str, str]:
     return {"status": "ok", "app": settings.app_name}
 
 
+@app.get("/api/host/resources", response_model=HostResourcesResponse, dependencies=[Depends(require_auth)])
+def host_resources(request: Request) -> HostResourcesResponse:
+    return request.app.state.host_resources.snapshot()
+
+
 @app.get("/api/containers", response_model=list[ContainerInfo], dependencies=[Depends(require_auth)])
 def list_containers(show_stopped: bool | None = None) -> list[ContainerInfo]:
     service = get_docker_service()
@@ -61,6 +86,19 @@ def list_containers(show_stopped: bool | None = None) -> list[ContainerInfo]:
 def list_actions(limit: int = 50) -> list[ActionLog]:
     history_service = get_action_history_service()
     return history_service.list_actions(limit=limit)
+
+
+@app.get("/api/timeline", response_model=TimelineResponse, dependencies=[Depends(require_auth)])
+def list_timeline(
+    request: Request,
+    limit: int = Query(default=50, ge=1, le=500),
+    container_id: str | None = Query(default=None, min_length=1, max_length=256),
+) -> TimelineResponse:
+    history = get_action_history_service()
+    return TimelineResponse(
+        entries=history.list_timeline(limit=limit, container_id=container_id),
+        collector_status=request.app.state.event_collector.status,
+    )
 
 
 @app.post(

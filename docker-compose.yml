@@ -7,6 +7,14 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./backend/data:/app/data
+      - /proc/stat:/host/proc/stat:ro
+      - /proc/meminfo:/host/proc/meminfo:ro
+      - type: bind
+        source: ${HOST_DISK_SOURCE:-/}
+        target: /host/disk
+        read_only: true
+        bind:
+          create_host_path: false
     ports:
       - "127.0.0.1:${BACKEND_PORT:-18000}:8000"
     restart: unless-stopped

@@ -144,6 +144,7 @@ ensure_backend_settings() {
 }
 
 compose_up() {
+  docker compose --env-file "$PROD_ENV_FILE" -f docker-compose.yml -f docker-compose.traefik.yml config --quiet
   log "Subindo stack em modo Traefik..."
   docker compose --env-file "$PROD_ENV_FILE" -f docker-compose.yml -f docker-compose.traefik.yml up -d --build --remove-orphans
 }
@@ -166,23 +167,29 @@ health_check() {
 }
 
 print_summary() {
-  local domain resolver token backend_port
+  local domain resolver backend_port
   domain="$(read_env_value "$PROD_ENV_FILE" "MONITOR_DOMAIN")"
   resolver="$(read_env_value "$PROD_ENV_FILE" "MONITOR_TRAEFIK_CERTRESOLVER")"
-  token="$(read_env_value "$BACKEND_ENV_FILE" "API_AUTH_TOKEN")"
   backend_port="$(read_env_value "$PROD_ENV_FILE" "BACKEND_PORT")"
 
   log "Deploy concluido."
   printf '\nAcesso:\n'
   printf '  Dashboard: https://%s\n' "$domain"
   printf '  API local: http://127.0.0.1:%s/api/health\n' "$backend_port"
-  printf '  Token API: %s\n' "$token"
+  printf '  Token API: configurado em backend/.env\n'
   printf '\nTraefik:\n'
   printf '  Container: %s\n' "$(read_env_value "$PROD_ENV_FILE" "MONITOR_TRAEFIK_CONTAINER")"
   printf '  Certresolver: %s\n\n' "$resolver"
 }
 
 main() {
+  local skip_pull=false
+  case "${1:-}" in
+    "") ;;
+    --skip-pull) skip_pull=true ;;
+    *) fail "Uso: bash deploy_vps.sh [--skip-pull]" ;;
+  esac
+
   log "Inicio do deploy em $(date -u +"%Y-%m-%dT%H:%M:%SZ")"
   ensure_command docker
   ensure_command curl
@@ -192,7 +199,9 @@ main() {
   normalize_line_endings "$PROD_ENV_FILE"
   normalize_line_endings "$BACKEND_ENV_FILE"
   normalize_prod_env
-  maybe_git_pull
+  if [[ "$skip_pull" == false ]]; then
+    maybe_git_pull
+  fi
   detect_traefik_network_if_missing
   ensure_traefik_network_exists
   ensure_backend_settings

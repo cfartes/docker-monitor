@@ -6,12 +6,12 @@ from .schemas import ContainerInfo, ContainerPort
 
 
 class DockerService:
-    def __init__(self) -> None:
+    def __init__(self, timeout: int = 60) -> None:
         settings = get_settings()
         if settings.docker_base_url:
-            self.client = docker.DockerClient(base_url=settings.docker_base_url)
+            self.client = docker.DockerClient(base_url=settings.docker_base_url, timeout=timeout)
         else:
-            self.client = docker.from_env()
+            self.client = docker.from_env(timeout=timeout)
 
     @staticmethod
     def _parse_port_binding(binding: str) -> tuple[int, str] | None:
@@ -91,6 +91,7 @@ class DockerService:
             collected: list[ContainerInfo] = []
             for c in containers:
                 try:
+                    state = c.attrs.get("State") or {}
                     collected.append(
                     ContainerInfo(
                         id=c.id,
@@ -100,12 +101,16 @@ class DockerService:
                         service=str(c.labels.get("com.docker.compose.service")) if c.labels.get("com.docker.compose.service") else None,
                         image=c.image.tags[0] if c.image.tags else c.image.short_id,
                         state=c.status,
-                        status=c.attrs.get("State", {}).get("Status", c.status),
+                        status=state.get("Status", c.status),
                         created=c.attrs.get("Created", ""),
                         ports=self._format_ports(
                             c.attrs.get("NetworkSettings", {}).get("Ports"),
                             c.attrs.get("Config", {}).get("ExposedPorts"),
                         ),
+                        health=(state.get("Health") or {}).get("Status"),
+                        restart_count=c.attrs.get("RestartCount"),
+                        oom_killed=state.get("OOMKilled", False),
+                        exit_code=state.get("ExitCode"),
                     )
                     )
                 except Exception:

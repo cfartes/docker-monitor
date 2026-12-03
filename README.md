@@ -2,6 +2,7 @@
 
 App web para monitorar containers Docker em VPS Linux com:
 - visualizacao de status em tempo real
+- triagem por health check, reinicios, falta de memoria e codigo de saida
 - acoes manuais de start, stop e restart
 - historico persistente de acoes (SQLite)
 - autenticacao por token Bearer na API
@@ -12,6 +13,43 @@ App web para monitorar containers Docker em VPS Linux com:
 - `backend`: API para listar containers, executar acoes e registrar historico.
 - `frontend`: dashboard web consumindo a API.
 - comunicacao interna via Docker Compose.
+
+## Triagem de containers
+
+O resumo conta os containers no escopo de “Exibir containers parados”. Clique em
+“precisam de atenção” para filtrar a grade ou a lista. A busca também aceita
+projeto e serviço do Docker Compose.
+
+O filtro sinaliza containers reiniciando, encerrados por falta de memória,
+com health check em falha, em estado `dead` ou encerrados com código diferente
+de zero. Um encerramento com código zero fica fora do filtro. A contagem de
+reinícios é a reportada pelo Docker para a instância atual do container.
+
+## Linha do tempo de incidentes
+
+A linha do tempo mostra os 50 registros mais recentes, em ordem decrescente:
+ações manuais já registradas no SQLite e eventos de criação, remoção, início,
+parada, reinício, saída, falta de memória e mudança de saúde do Docker. O
+botão **Eventos** na grade ou na lista filtra pela instância do container.
+
+O backend consulta o daemon a cada cinco segundos e grava os eventos no mesmo
+banco das ações, com deduplicação ao consultar janelas sobrepostas. Na primeira
+coleta ou após uma interrupção, a recuperação depende dos eventos que o daemon
+ainda retém. O painel sinaliza quando a coleta está indisponível e exibe o que
+já foi gravado.
+
+## Recursos da VPS
+
+Os cards mostram o uso total de CPU, a RAM em uso e o espaço usado no
+sistema de arquivos monitorado. O Compose monta os contadores do host Linux
+e o sistema de arquivos raiz da VPS em modo somente leitura. Se o disco
+principal estiver em outro ponto de montagem, defina `HOST_DISK_SOURCE` no
+ambiente do Compose ou em `.env.prod` (por exemplo, `/mnt/dados`).
+
+O backend coleta a cada 30 segundos e mantém os últimos 15 dias no SQLite.
+Os gráficos usam médias por hora e exibem lacunas quando não há amostras.
+O histórico começa a ser preenchido quando o backend com a coleta entra no ar.
+No Docker Desktop, as leituras são do ambiente Linux do Docker.
 
 ## Requisitos
 - Docker Engine + Docker Compose plugin
@@ -39,6 +77,16 @@ Depois do deploy:
 - Dashboard: `https://MONITOR_DOMAIN`
 - API health local: `http://127.0.0.1:BACKEND_PORT/api/health`
 
+## Atualização da VPS
+
+No diretório do projeto na VPS, execute `bash update_vps.sh`. Se a cópia
+ainda não tiver o script, execute `git pull --ff-only origin main` primeiro.
+
+O script atualiza a branch `main` apenas por fast-forward, valida o Compose,
+reconstrói a stack existente e verifica a saúde da API. A configuração em
+`.env.prod`, o token existente em `backend/.env` e o SQLite em
+`backend/data` são reaproveitados.
+
 ## Variaveis de ambiente (backend/.env)
 - `APP_NAME`: nome da aplicacao
 - `ENVIRONMENT`: ambiente (ex.: production)
@@ -52,6 +100,8 @@ Depois do deploy:
 - `GET /api/health`
 - `GET /api/containers?show_stopped=true`
 - `GET /api/actions?limit=20`
+- `GET /api/host/resources`
+- `GET /api/timeline?limit=50` (aceita `container_id` para filtrar)
 - `POST /api/containers/{container_id}/start`
 - `POST /api/containers/{container_id}/stop`
 - `POST /api/containers/{container_id}/restart`

@@ -79,6 +79,18 @@ body {
   align-items: center;
 }
 
+.token-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.token-controls input {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
 input,
 button {
   font: inherit;
@@ -134,11 +146,87 @@ button:disabled {
   padding: 8px 10px;
 }
 
+.overview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: #f8fbff;
+  font-size: 0.9rem;
+}
+
+.diagnostic {
+  width: fit-content;
+  margin: 0;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: var(--error-bg);
+  color: var(--error-text);
+  font-size: 0.78rem;
+}
+
+.host-resources {
+  margin: 14px 0;
+}
+
+.host-resources-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin-bottom: 8px;
+}
+
+.host-resources-heading h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.resource-value {
+  margin: 0;
+  font-size: 1.6rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.resource-chart {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px;
+  align-items: stretch;
+  margin-top: 6px;
+}
+
+.resource-chart-scale {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.resource-chart canvas {
+  display: block;
+  width: 100%;
+  height: 76px;
+}
+
+.resource-chart-dates {
+  display: flex;
+  justify-content: space-between;
+}
+
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
   gap: 10px;
   align-items: stretch;
+}
+
+.resource-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
 }
 
 .card {
@@ -370,14 +458,30 @@ button:disabled {
   padding-top: 10px;
 }
 
-.history h3 {
-  margin: 0 0 8px;
+.history-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.history-heading h3 {
+  margin: 0;
   font-size: 1rem;
+}
+
+.timeline-btn {
+  padding: 0 10px;
+  min-height: 32px;
 }
 
 .history-list {
   display: grid;
   gap: 8px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
 }
 
 .history-item {
@@ -388,6 +492,7 @@ button:disabled {
 
 .history-item p {
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 760px) {

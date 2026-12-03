@@ -1,7 +1,19 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import HostResources from "./HostResources.jsx";
 
 const REFRESH_INTERVAL_MS = 10000;
 const TOKEN_KEY = "docker_monitor_token";
+const DOCKER_EVENT_LABELS = {
+  create: "Container criado",
+  destroy: "Container removido",
+  start: "Container iniciado",
+  stop: "Container parado",
+  restart: "Reinício registrado",
+  die: "Processo encerrado",
+  oom: "Falta de memória",
+  "health_status: healthy": "Health check saudável",
+  "health_status: unhealthy": "Health check falhou",
+};
 
 function inferProjectName(containerName) {
   const parts = containerName.split("-");
@@ -73,37 +85,151 @@ function getStateClass(state) {
   return "state unknown";
 }
 
+function getContainerIssue(container) {
+  if (container.state === "restarting") return "Reiniciando";
+  if (container.oom_killed) return "Encerrado por falta de memória";
+  if (container.health === "unhealthy") return "Health check falhou";
+  if (container.state === "dead") return "Estado dead";
+  if (container.state === "exited" && Number.isInteger(container.exit_code) && container.exit_code !== 0) {
+    return `Saída com código ${container.exit_code}`;
+  }
+  return "";
+}
+
+function ContainerDiagnostics({ container }) {
+  const issue = getContainerIssue(container);
+  return (
+    <>
+      {issue && <p className="diagnostic">{issue}</p>}
+      {container.state === "running" && (
+        <p className="meta">
+          <strong>Health check:</strong>{" "}
+          {{ healthy: "Saudável", starting: "Iniciando", unhealthy: "Falhou" }[container.health] ?? "Sem dados"}
+        </p>
+      )}
+      {Number.isInteger(container.restart_count) && (
+        <p className="meta"><strong>Reinícios:</strong> {container.restart_count}</p>
+      )}
+    </>
+  );
+}
+
 function getAuthHeaders(token) {
   const normalized = (token || "").trim();
   if (!normalized) return {};
   return { Authorization: `Bearer ${normalized}` };
 }
 
+function TimelineEntries({ containerId, token, revision }) {
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const params = new URLSearchParams({ limit: "50" });
+    if (containerId) params.set("container_id", containerId);
+    let timer;
+
+    async function refresh() {
+      try {
+        const response = await fetch(`/api/timeline?${params}`, {
+          headers: getAuthHeaders(token),
+          signal: controller.signal,
+        });
+        if (response.status === 401) {
+          if (!controller.signal.aborted) setResult(null);
+          throw new Error("Confira o token da API para acessar a linha do tempo.");
+        }
+        if (!response.ok) throw new Error(`Falha ao carregar a linha do tempo (${response.status})`);
+        const payload = await response.json();
+        if (!controller.signal.aborted) {
+          setResult({ token, payload });
+          setError("");
+        }
+      } catch (requestError) {
+        if (!controller.signal.aborted) setError(requestError.message);
+      } finally {
+        if (!controller.signal.aborted) timer = window.setTimeout(refresh, REFRESH_INTERVAL_MS);
+      }
+    }
+
+    refresh();
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [containerId, token, revision]);
+
+  const timeline = result?.token === token ? result.payload : null;
+  return (
+    <>
+      {error && <p className="error" role="status">{error}</p>}
+      {!timeline && !error && <p className="meta">Carregando eventos...</p>}
+      {timeline?.collector_status === "starting" && <p className="meta">Iniciando a coleta de eventos do Docker...</p>}
+      {timeline?.collector_status === "unavailable" && (
+        <p className="error" role="status">Coleta do Docker indisponível. O histórico salvo continua acessível.</p>
+      )}
+      {timeline?.entries.length === 0 && <p className="meta">Nenhum registro encontrado.</p>}
+      {timeline?.entries.length > 0 && (
+        <ol className="history-list">
+          {timeline.entries.map((entry) => (
+            <li key={entry.id} className="history-item">
+              <p>
+                <strong>{entry.source === "manual" ? entry.event.toUpperCase() : DOCKER_EVENT_LABELS[entry.event] ?? entry.event}</strong>
+                {" · "}{entry.container_name}
+              </p>
+              <p className="meta">
+                <time dateTime={entry.timestamp}>{formatDate(entry.timestamp)}</time>
+                {" · "}{entry.source === "manual" ? (entry.success ? "Ação manual concluída" : "Ação manual falhou") : "Evento do Docker"}
+                {" · "}{entry.container_id.slice(0, 12)}
+              </p>
+              {entry.message && <p className="meta">{entry.message}</p>}
+            </li>
+          ))}
+        </ol>
+      )}
+    </>
+  );
+}
+
 export default function App() {
   const [containers, setContainers] = useState([]);
-  const [actions, setActions] = useState([]);
+  const [timelineContainer, setTimelineContainer] = useState(null);
+  const [refreshRevision, setRefreshRevision] = useState(0);
+  const timelineHeading = useRef(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [busyId, setBusyId] = useState("");
   const [search, setSearch] = useState("");
   const [showStopped, setShowStopped] = useState(true);
+  const [onlyAttention, setOnlyAttention] = useState(false);
   const [viewMode, setViewMode] = useState("grid");
   const [expandedGroups, setExpandedGroups] = useState({});
   const [lastSync, setLastSync] = useState("");
   const [token, setToken] = useState(() => window.localStorage.getItem(TOKEN_KEY) || "");
+  const [editingToken, setEditingToken] = useState(!token);
+  const [tokenDraft, setTokenDraft] = useState("");
+
+  const inventory = useMemo(() => containers.filter(
+    (container) => showStopped || container.state === "running",
+  ), [containers, showStopped]);
+  const runningCount = inventory.filter((container) => container.state === "running").length;
+  const attentionCount = inventory.filter(getContainerIssue).length;
 
   const filtered = useMemo(() => {
     const term = search.trim().toLowerCase();
-    return containers.filter((container) => {
-      if (!showStopped && container.state !== "running") return false;
+    return inventory.filter((container) => {
+      if (onlyAttention && !getContainerIssue(container)) return false;
       if (!term) return true;
       return (
         container.name.toLowerCase().includes(term) ||
         container.image.toLowerCase().includes(term) ||
-        container.short_id.toLowerCase().includes(term)
+        container.short_id.toLowerCase().includes(term) ||
+        (container.project || inferProjectName(container.name)).toLowerCase().includes(term) ||
+        (container.service || "").toLowerCase().includes(term)
       );
     });
-  }, [containers, search, showStopped]);
+  }, [inventory, search, onlyAttention]);
 
   const grouped = useMemo(() => {
     const groupsMap = new Map();
@@ -119,8 +245,10 @@ export default function App() {
       .map(([name, items]) => {
         const running = items.filter((item) => item.state === "running").length;
         const total = items.length;
-        const health = running === total ? "ok" : running > 0 ? "warn" : "down";
-        return { name, items, running, total, health };
+        const attention = items.filter(getContainerIssue).length;
+        const starting = items.some((item) => item.health === "starting");
+        const health = running === 0 ? "down" : running < total || attention || starting ? "warn" : "ok";
+        return { name, items, running, total, attention, health };
       })
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [filtered]);
@@ -137,22 +265,14 @@ export default function App() {
     });
   }, [grouped]);
 
-  function saveToken(nextToken) {
+  function saveToken(event) {
+    event.preventDefault();
+    const nextToken = tokenDraft.trim();
+    if (!nextToken) return;
     setToken(nextToken);
     window.localStorage.setItem(TOKEN_KEY, nextToken);
-  }
-
-  async function fetchActions(currentToken) {
-    const response = await fetch("/api/actions?limit=20", {
-      headers: getAuthHeaders(currentToken),
-    });
-    if (response.status === 401) {
-      throw new Error("Token invalido ou expirado. Confira o token da API.");
-    }
-    if (!response.ok) {
-      throw new Error(`Falha ao carregar historico (${response.status})`);
-    }
-    setActions(await response.json());
+    setTokenDraft("");
+    setEditingToken(false);
   }
 
   async function fetchContainers(showSpinner = false, currentToken = token) {
@@ -168,7 +288,6 @@ export default function App() {
       if (!response.ok) throw new Error(`Falha ao carregar containers (${response.status})`);
 
       setContainers(await response.json());
-      await fetchActions(currentToken);
       setError("");
       setLastSync(new Date().toLocaleTimeString("pt-BR"));
     } catch (requestError) {
@@ -197,6 +316,7 @@ export default function App() {
       setError(requestError.message);
     } finally {
       setBusyId("");
+      setRefreshRevision((current) => current + 1);
     }
   }
 
@@ -244,6 +364,17 @@ export default function App() {
         >
           <RestartIcon />
         </button>
+        <button
+          type="button"
+          className="view-btn timeline-btn"
+          aria-label={`Ver eventos de ${container.name}`}
+          onClick={() => {
+            setTimelineContainer({ id: container.id, name: container.name });
+            timelineHeading.current?.focus();
+          }}
+        >
+          Eventos
+        </button>
       </div>
     );
   }
@@ -283,25 +414,51 @@ export default function App() {
               <ListIcon />
               <span>Lista</span>
             </button>
-            <button type="button" onClick={() => fetchContainers(true)}>Atualizar agora</button>
+            <button type="button" onClick={() => {
+              fetchContainers(true);
+              setRefreshRevision((current) => current + 1);
+            }}>Atualizar agora</button>
           </div>
         </header>
 
         <section className="auth-row">
-          <input
-            type="password"
-            value={token}
-            onChange={(event) => saveToken(event.target.value)}
-            placeholder="Token Bearer da API"
-          />
+          {editingToken ? (
+            <form className="token-controls" onSubmit={saveToken}>
+              <input
+                type="password"
+                aria-label="Token Bearer da API"
+                placeholder="Token Bearer da API"
+                value={tokenDraft}
+                onChange={(event) => setTokenDraft(event.target.value)}
+                required
+              />
+              <button type="submit" disabled={!tokenDraft.trim()}>Salvar token</button>
+              {token && (
+                <button type="button" className="view-btn" onClick={() => {
+                  setTokenDraft("");
+                  setEditingToken(false);
+                }}>Cancelar</button>
+              )}
+            </form>
+          ) : (
+            <div className="token-controls">
+              <span className="meta">Token da VPS salvo neste navegador</span>
+              <button type="button" className="view-btn" onClick={() => setEditingToken(true)}>
+                Trocar token
+              </button>
+            </div>
+          )}
           <span>Ultima sincronizacao: {lastSync || "-"}</span>
         </section>
+
+        <HostResources token={token} revision={refreshRevision} />
 
         <section className="filters">
           <input
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            placeholder="Buscar por nome, imagem ou ID"
+            placeholder="Buscar por nome, projeto, serviço, imagem ou ID"
+            aria-label="Buscar containers"
           />
 
           <label>
@@ -320,6 +477,18 @@ export default function App() {
           <p>Carregando dados...</p>
         ) : (
           <>
+            <section className="overview" aria-label="Resumo dos containers">
+              <span><strong>{inventory.length}</strong> containers</span>
+              <span><strong>{runningCount}</strong> em execução</span>
+              <button
+                type="button"
+                className={onlyAttention ? "view-btn active" : "view-btn"}
+                aria-pressed={onlyAttention}
+                onClick={() => setOnlyAttention((current) => !current)}
+              >
+                {attentionCount} {attentionCount === 1 ? "precisa" : "precisam"} de atenção
+              </button>
+            </section>
             {viewMode === "grid" ? (
               <div className="grid">
                 {filtered.map((container) => {
@@ -343,6 +512,7 @@ export default function App() {
                           : "-"}
                       </p>
 
+                      <ContainerDiagnostics container={container} />
                       {renderActions(container, isRunning)}
                     </article>
                   );
@@ -356,6 +526,7 @@ export default function App() {
                     <button
                       type="button"
                       className="group-header"
+                      aria-expanded={Boolean(expandedGroups[group.name])}
                       onClick={() => toggleGroup(group.name)}
                     >
                       <span className="group-title">
@@ -365,6 +536,7 @@ export default function App() {
                       <span className="group-right">
                         <span className={`health ${group.health}`} />
                         {group.running}/{group.total} em execucao
+                        {group.attention > 0 && ` · ${group.attention} em atenção`}
                       </span>
                     </button>
 
@@ -375,7 +547,7 @@ export default function App() {
                           return (
                             <article key={container.id} className="tree-item">
                               <div className="tree-item-main">
-                                <span className={`health ${isRunning ? "ok" : "down"}`} />
+                                <span className={`health ${getContainerIssue(container) || container.health === "starting" ? "warn" : isRunning ? "ok" : "down"}`} />
                                 <strong>{container.name}</strong>
                                 <span className={getStateClass(container.state)}>{container.state}</span>
                               </div>
@@ -387,6 +559,7 @@ export default function App() {
                                       .join(", ")
                                   : "-"}
                               </p>
+                              <ContainerDiagnostics container={container} />
                               {renderActions(container, isRunning)}
                             </article>
                           );
@@ -399,28 +572,28 @@ export default function App() {
               </div>
             )}
 
-            <section className="history">
-              <h3>Historico de acoes</h3>
-              {!actions.length ? (
-                <p className="meta">Nenhuma acao registrada.</p>
-              ) : (
-                <div className="history-list">
-                  {actions.map((item) => (
-                    <article key={item.id} className="history-item">
-                      <p>
-                        <strong>{item.action.toUpperCase()}</strong> em <strong>{item.container_name}</strong>
-                      </p>
-                      <p className="meta">
-                        {formatDate(item.timestamp)} | {item.success ? "sucesso" : "falha"} | {item.container_id.slice(0, 12)}
-                      </p>
-                      <p className="meta">{item.message}</p>
-                    </article>
-                  ))}
-                </div>
-              )}
-            </section>
           </>
         )}
+        <section className="history" aria-labelledby="timeline-heading">
+          <div className="history-heading">
+            <h3 id="timeline-heading" ref={timelineHeading} tabIndex={-1}>Linha do tempo</h3>
+            {timelineContainer && (
+              <>
+                <span className="meta">{timelineContainer.name}</span>
+                <button type="button" className="view-btn" onClick={() => {
+                  setTimelineContainer(null);
+                  timelineHeading.current?.focus();
+                }}>Todos os containers</button>
+              </>
+            )}
+          </div>
+          <TimelineEntries
+            key={timelineContainer?.id ?? "all"}
+            containerId={timelineContainer?.id}
+            token={token}
+            revision={refreshRevision}
+          />
+        </section>
       </section>
     </main>
   );
