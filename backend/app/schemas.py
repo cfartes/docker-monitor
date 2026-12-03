@@ -62,6 +62,26 @@ class TimelineResponse(BaseModel):
     collector_status: Literal["starting", "connected", "unavailable"]
 
 
+class DiagnosticFinding(BaseModel):
+    title: str
+    evidence: str
+    recommendation: str
+
+
+class DiagnosticEvent(BaseModel):
+    timestamp: str
+    source: Literal["docker", "manual"]
+    event: str
+
+
+class ContainerDiagnosis(BaseModel):
+    container_name: str
+    state: str
+    findings: list[DiagnosticFinding]
+    recent_events: list[DiagnosticEvent]
+    logs_available: bool
+
+
 class HostSample(BaseModel):
     timestamp: int
     cpu: float

@@ -38,6 +38,15 @@ coleta ou após uma interrupção, a recuperação depende dos eventos que o dae
 ainda retém. O painel sinaliza quando a coleta está indisponível e exibe o que
 já foi gravado.
 
+## Diagnóstico de containers
+
+Use **Analisar** na grade ou na lista para buscar sinais como reinícios,
+falta de memória, falha de autenticação, erro de rede, porta em uso ou disco
+cheio. O diagnóstico combina o estado do Docker, sinais dos logs recentes,
+eventos salvos e a disponibilidade de serviços de banco do mesmo projeto
+Compose. O painel exibe os sinais identificados e o próximo passo para cada
+um. O diagnóstico é somente leitura e não envia os logs brutos ao navegador.
+
 ## Recursos da VPS
 
 Os cards mostram o uso total de CPU, a RAM em uso e o espaço usado no
@@ -102,6 +111,7 @@ reconstrói a stack existente e verifica a saúde da API. A configuração em
 - `GET /api/actions?limit=20`
 - `GET /api/host/resources`
 - `GET /api/timeline?limit=50` (aceita `container_id` para filtrar)
+- `GET /api/containers/{container_id}/diagnosis`
 - `POST /api/containers/{container_id}/start`
 - `POST /api/containers/{container_id}/stop`
 - `POST /api/containers/{container_id}/restart`

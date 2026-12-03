@@ -1,15 +1,20 @@
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 from datetime import datetime, timezone
 
+from docker.errors import DockerException, NotFound
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
+from requests.exceptions import RequestException
 
 from .action_history import ActionHistoryService
 from .config import get_settings
+from .container_diagnosis import analyze_container
 from .docker_events import DockerEventCollector
 from .docker_service import DockerService
 from .host_resources import HostResourceCollector
-from .schemas import ActionLog, ContainerActionResponse, ContainerInfo, HostResourcesResponse, TimelineResponse
+from .schemas import (
+    ActionLog, ContainerActionResponse, ContainerDiagnosis, ContainerInfo, HostResourcesResponse, TimelineResponse,
+)
 
 settings = get_settings()
 
@@ -99,6 +104,22 @@ def list_timeline(
         entries=history.list_timeline(limit=limit, container_id=container_id),
         collector_status=request.app.state.event_collector.status,
     )
+
+
+@app.get(
+    "/api/containers/{container_id}/diagnosis",
+    response_model=ContainerDiagnosis,
+    dependencies=[Depends(require_auth)],
+)
+def get_container_diagnosis(container_id: str) -> ContainerDiagnosis:
+    try:
+        service = DockerService(timeout=8)
+        with closing(service.client):
+            return analyze_container(service, get_action_history_service(), container_id)
+    except NotFound as exc:
+        raise HTTPException(status_code=404, detail="Container não encontrado.") from exc
+    except (DockerException, RequestException) as exc:
+        raise HTTPException(status_code=503, detail="O Docker não respondeu ao diagnóstico.") from exc
 
 
 @app.post(

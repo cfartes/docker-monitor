@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import HostResources from "./HostResources.jsx";
+import DiagnosisDialog from "./DiagnosisDialog.jsx";
 
 const REFRESH_INTERVAL_MS = 10000;
 const TOKEN_KEY = "docker_monitor_token";
@@ -88,10 +89,12 @@ function getStateClass(state) {
 function getContainerIssue(container) {
   if (container.state === "restarting") return "Reiniciando";
   if (container.oom_killed) return "Encerrado por falta de memória";
-  if (container.health === "unhealthy") return "Health check falhou";
   if (container.state === "dead") return "Estado dead";
   if (container.state === "exited" && Number.isInteger(container.exit_code) && container.exit_code !== 0) {
     return `Saída com código ${container.exit_code}`;
+  }
+  if (container.health === "unhealthy") {
+    return container.state === "running" ? "Health check falhou" : "Último health check falhou";
   }
   return "";
 }
@@ -195,6 +198,7 @@ function TimelineEntries({ containerId, token, revision }) {
 export default function App() {
   const [containers, setContainers] = useState([]);
   const [timelineContainer, setTimelineContainer] = useState(null);
+  const [diagnosisContainer, setDiagnosisContainer] = useState(null);
   const [refreshRevision, setRefreshRevision] = useState(0);
   const timelineHeading = useRef(null);
   const [loading, setLoading] = useState(true);
@@ -374,6 +378,14 @@ export default function App() {
           }}
         >
           Eventos
+        </button>
+        <button
+          type="button"
+          className="view-btn timeline-btn"
+          aria-label={`Analisar ${container.name}`}
+          onClick={() => setDiagnosisContainer(container)}
+        >
+          Analisar
         </button>
       </div>
     );
@@ -595,6 +607,14 @@ export default function App() {
           />
         </section>
       </section>
+      {diagnosisContainer && (
+        <DiagnosisDialog
+          container={diagnosisContainer}
+          token={token}
+          eventLabels={DOCKER_EVENT_LABELS}
+          onClose={() => setDiagnosisContainer(null)}
+        />
+      )}
     </main>
   );
 }
