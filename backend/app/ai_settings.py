@@ -18,6 +18,14 @@ API_ROOTS = {
     "anthropic": "https://api.anthropic.com/v1",
     "gemini": "https://generativelanguage.googleapis.com/v1beta",
 }
+PROVIDER_STATUS_MESSAGES = {
+    401: "O provedor recusou a chave de API.",
+    403: "O provedor negou o acesso. Confira as permissões da chave e do projeto.",
+    404: "O provedor não encontrou o recurso. Confira se o modelo salvo ainda está disponível para esta chave.",
+    429: "O provedor atingiu o limite de requisições ou de cota.",
+    503: "O provedor está temporariamente indisponível. Tente novamente em instantes.",
+    504: "O provedor não respondeu à solicitação dentro do prazo.",
+}
 
 
 class ProviderSettings(BaseModel):
@@ -120,15 +128,14 @@ def provider_request(method: str, provider: Provider, api_key: str, path: str, *
     try:
         with requests.request(
             method, f"{API_ROOTS[provider]}{path}", headers=provider_headers(provider, api_key),
-            timeout=(4, 20), allow_redirects=False, **kwargs,
+            timeout=(4, 35 if method == "POST" else 20), allow_redirects=False, **kwargs,
         ) as response:
-            if response.status_code in {401, 403}:
-                raise ProviderError("O provedor recusou a chave ou o acesso. Confira as permissões da chave.")
-            if response.status_code == 429:
-                raise ProviderError("O provedor atingiu o limite de requisições ou de cota.")
             if not 200 <= response.status_code < 300:
-                raise ProviderError(f"O provedor recusou a consulta ({response.status_code}).")
+                message = PROVIDER_STATUS_MESSAGES.get(response.status_code, "O provedor recusou a consulta.")
+                raise ProviderError(f"{message} (HTTP {response.status_code} do provedor)")
             payload = response.json()
+    except requests.Timeout as exc:
+        raise ProviderError("O provedor demorou demais para responder. Tente novamente em instantes.") from exc
     except (requests.RequestException, ValueError) as exc:
         raise ProviderError("Não foi possível obter uma resposta válida do provedor.") from exc
     if not isinstance(payload, dict):
@@ -168,6 +175,34 @@ def list_models(provider: Provider, api_key: str) -> list[ModelOption]:
     return sorted(models.values(), key=lambda model: (model.label.casefold(), model.id))
 
 
+def gemini_text(result: dict) -> str:
+    feedback = result.get("promptFeedback")
+    if isinstance(feedback, dict) and feedback.get("blockReason"):
+        raise ProviderError("O Gemini bloqueou a solicitação antes de gerar a análise.")
+
+    candidates = result.get("candidates") or []
+    if not isinstance(candidates, list) or any(not isinstance(candidate, dict) for candidate in candidates):
+        raise ProviderError("O Gemini retornou uma resposta de análise inesperada.")
+
+    for candidate in candidates:
+        content = candidate.get("content") or {}
+        parts = content.get("parts") if isinstance(content, dict) else None
+        if isinstance(parts, list):
+            text = "\n".join(
+                part["text"] for part in parts
+                if isinstance(part, dict) and not part.get("thought") and isinstance(part.get("text"), str)
+            ).strip()
+            if text:
+                return text
+
+    reasons = [candidate.get("finishReason") for candidate in candidates]
+    if "MAX_TOKENS" in reasons:
+        raise ProviderError("O Gemini atingiu o limite de geração antes de concluir a análise.")
+    if any(reason in ("SAFETY", "PROHIBITED_CONTENT", "RECITATION", "BLOCKLIST", "SPII") for reason in reasons):
+        raise ProviderError("O Gemini interrompeu a resposta por um bloqueio de conteúdo.")
+    raise ProviderError("O Gemini não retornou texto para este diagnóstico. Confira se o modelo selecionado gera texto.")
+
+
 def generate_recommendation(
     provider: Provider, model: str, api_key: str, diagnosis: ContainerDiagnosis,
 ) -> AIRecommendation:
@@ -196,17 +231,15 @@ def generate_recommendation(
         })
         blocks = [part["text"] for part in result.get("content", []) if part.get("type") == "text"]
     else:
+        generation = {"maxOutputTokens": 4096}
+        if re.match(r"^gemini-4-hydrogen(?:-|$)", model):
+            generation["thinkingConfig"] = {"thinkingLevel": "LOW"}
         result = provider_request("POST", provider, api_key, f"/models/{quote(model, safe='')}:generateContent", json={
             "systemInstruction": {"parts": [{"text": instructions}]},
             "contents": [{"role": "user", "parts": [{"text": data}]}],
-            "generationConfig": {"maxOutputTokens": 900},
+            "generationConfig": generation,
         })
-        blocks = [
-            part["text"]
-            for candidate in result.get("candidates", [])
-            for part in candidate.get("content", {}).get("parts", [])
-            if "text" in part and not part.get("thought")
-        ]
+        blocks = [gemini_text(result)]
     analysis = "\n".join(blocks).strip()
     if not analysis:
         raise ProviderError("O modelo não retornou uma análise em texto.")
