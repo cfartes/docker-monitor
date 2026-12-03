@@ -110,23 +110,40 @@ maybe_git_pull() {
   fi
 }
 
-detect_traefik_network_if_missing() {
-  local container
+resolve_traefik() {
+  local container network running candidates networks
+  local -a matches attached
   container="$(read_env_value "$PROD_ENV_FILE" "MONITOR_TRAEFIK_CONTAINER")"
-
-  if ! docker ps --format '{{.Names}}' | grep -qx "$container"; then
-    fail "Container Traefik '${container}' nao encontrado."
-  fi
-}
-
-ensure_traefik_network_exists() {
-  local network
   network="$(read_env_value "$PROD_ENV_FILE" "MONITOR_TRAEFIK_NETWORK")"
-  if docker network inspect "$network" >/dev/null 2>&1; then
-    return
+
+  running="$(docker ps --format '{{.Names}}')"
+  if ! grep -Fxq -- "$container" <<< "$running"; then
+    candidates="$(docker ps --filter "network=$network" --format '{{.Names}} {{.Image}}')"
+    mapfile -t matches < <(awk '$2 ~ /(^|\/)traefik([:@]|$)/ { print $1 }' <<< "$candidates")
+    if [[ "${#matches[@]}" -eq 0 ]]; then
+      candidates="$(docker ps --format '{{.Names}} {{.Image}}')"
+      mapfile -t matches < <(awk '$2 ~ /(^|\/)traefik([:@]|$)/ { print $1 }' <<< "$candidates")
+    fi
+    case "${#matches[@]}" in
+      0) fail "Nenhum Traefik em execucao. Verifique com docker ps -a e ajuste MONITOR_TRAEFIK_CONTAINER em .env.prod." ;;
+      1) container="${matches[0]}" ;;
+      *) fail "Mais de um Traefik em execucao: ${matches[*]}. Defina MONITOR_TRAEFIK_CONTAINER em .env.prod." ;;
+    esac
   fi
-  log "Rede Traefik '$network' nao encontrada. Criando..."
-  docker network create "$network" >/dev/null
+
+  networks="$(docker inspect --type container --format '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' "$container")"
+  mapfile -t attached < <(awk 'NF && $0 !~ /^(bridge|host|none)$/' <<< "$networks")
+  if ! printf '%s\n' "${attached[@]}" | grep -Fxq -- "$network"; then
+    case "${#attached[@]}" in
+      0) fail "Traefik '$container' precisa estar conectado a uma rede Docker compartilhavel." ;;
+      1) network="${attached[0]}" ;;
+      *) fail "Traefik '$container' esta nas redes: ${attached[*]}. Defina MONITOR_TRAEFIK_NETWORK em .env.prod." ;;
+    esac
+  fi
+
+  log "Traefik: $container (rede: $network)."
+  upsert_env_value "$PROD_ENV_FILE" "MONITOR_TRAEFIK_CONTAINER" "$container"
+  upsert_env_value "$PROD_ENV_FILE" "MONITOR_TRAEFIK_NETWORK" "$network"
 }
 
 ensure_backend_settings() {
@@ -202,8 +219,7 @@ main() {
   if [[ "$skip_pull" == false ]]; then
     maybe_git_pull
   fi
-  detect_traefik_network_if_missing
-  ensure_traefik_network_exists
+  resolve_traefik
   ensure_backend_settings
   compose_up
   health_check
