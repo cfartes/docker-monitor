@@ -86,8 +86,10 @@ e o sistema de arquivos raiz da VPS em modo somente leitura. Se o disco
 principal estiver em outro ponto de montagem, defina `HOST_DISK_SOURCE` no
 ambiente do Compose ou em `.env.prod` (por exemplo, `/mnt/dados`).
 
-O backend coleta a cada 30 segundos e mantém os últimos 15 dias no SQLite.
-Os gráficos usam médias por hora e exibem lacunas quando não há amostras.
+O backend coleta a cada 30 segundos e mantém os últimos 30 dias no SQLite.
+O seletor vale para os três gráficos e oferece dia atual, 3, 7, 15 e 30 dias.
+O dia atual começa à meia-noite no horário local do navegador. Os gráficos
+usam médias por hora e exibem lacunas quando não há amostras.
 O histórico começa a ser preenchido quando o backend com a coleta entra no ar.
 No Docker Desktop, as leituras são do ambiente Linux do Docker.
 
@@ -140,7 +142,7 @@ reconstrói a stack existente e verifica a saúde da API. A configuração em
 - `GET /api/health`
 - `GET /api/containers?show_stopped=true`
 - `GET /api/actions?limit=20`
-- `GET /api/host/resources`
+- `GET /api/host/resources?period=15`
 - `GET /api/timeline?limit=50` (aceita `container_id` para filtrar)
 - `GET /api/containers/{container_id}/diagnosis`
 - `GET /api/ai/settings` e `PUT /api/ai/settings`

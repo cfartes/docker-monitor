@@ -186,6 +186,22 @@ button:disabled {
   font-size: 1rem;
 }
 
+.resource-period {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.resource-period select {
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+
 .resource-value {
   margin: 0;
   font-size: 1.6rem;

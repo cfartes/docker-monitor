@@ -5,6 +5,7 @@ from contextlib import closing
 from pathlib import Path
 from threading import Event, Thread
 from time import time
+from typing import Literal
 
 from .config import get_settings
 from .schemas import HostResourcesResponse, HostSample, HostUsageHour
@@ -12,7 +13,9 @@ from .schemas import HostResourcesResponse, HostSample, HostUsageHour
 logger = logging.getLogger(__name__)
 SAMPLE_SECONDS = 30
 HOUR_SECONDS = 3600
-HISTORY_SECONDS = 15 * 24 * HOUR_SECONDS
+DAY_SECONDS = 24 * HOUR_SECONDS
+HISTORY_SECONDS = 30 * DAY_SECONDS
+ResourcePeriod = Literal["today", "3", "7", "15", "30"]
 
 
 def read_cpu_times(path: Path) -> tuple[int, int]:
@@ -77,7 +80,7 @@ class HostResourceStore:
             )
             connection.execute("DELETE FROM host_samples WHERE timestamp < ?", (sample.timestamp - HISTORY_SECONDS,))
 
-    def read(self, now: int) -> tuple[HostSample | None, list[HostUsageHour]]:
+    def read(self, now: int, start: int) -> tuple[HostSample | None, list[HostUsageHour]]:
         with closing(sqlite3.connect(self.path)) as connection:
             connection.row_factory = sqlite3.Row
             current = connection.execute(
@@ -95,7 +98,7 @@ class HostResourceStore:
                 GROUP BY bucket
                 ORDER BY bucket
                 """,
-                {"hour": HOUR_SECONDS, "start": now - HISTORY_SECONDS, "end": now},
+                {"hour": HOUR_SECONDS, "start": start, "end": now},
             ).fetchall()
         sample = HostSample(**dict(current)) if current else None
         history = [
@@ -122,17 +125,21 @@ class HostResourceCollector:
         self._stop.set()
         self._thread.join(timeout=1)
 
-    def snapshot(self) -> HostResourcesResponse:
+    def snapshot(self, period: ResourcePeriod = "15", day_start: int | None = None) -> HostResourcesResponse:
         now = int(time())
+        if period == "today":
+            start = day_start if day_start is not None and now - 26 * HOUR_SECONDS <= day_start <= now else now - now % DAY_SECONDS
+        else:
+            start = now - int(period) * DAY_SECONDS
         store = self.store
-        current, history = store.read(now) if store else (None, [])
+        current, history = store.read(now, start) if store else (None, [])
         if self.failed or (current and now - current.timestamp > 3 * SAMPLE_SECONDS):
             status = "unavailable"
         else:
             status = "available" if current else "collecting"
         return HostResourcesResponse(
             status=status, current=current, history=history,
-            window_start=now - HISTORY_SECONDS, window_end=now,
+            window_start=start, window_end=now,
         )
 
     def _collect(self) -> None:

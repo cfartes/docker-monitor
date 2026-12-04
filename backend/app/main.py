@@ -16,7 +16,7 @@ from .config import get_settings
 from .container_diagnosis import analyze_container
 from .docker_events import DockerEventCollector
 from .docker_service import DockerService
-from .host_resources import HostResourceCollector
+from .host_resources import HostResourceCollector, ResourcePeriod
 from .schemas import (
     ActionLog, ContainerActionResponse, ContainerDiagnosis, ContainerInfo, HostResourcesResponse, TimelineResponse,
 )
@@ -183,8 +183,8 @@ def health() -> dict[str, str]:
 
 
 @app.get("/api/host/resources", response_model=HostResourcesResponse, dependencies=[Depends(require_auth)])
-def host_resources(request: Request) -> HostResourcesResponse:
-    return request.app.state.host_resources.snapshot()
+def host_resources(request: Request, period: ResourcePeriod = "15", day_start: int | None = None) -> HostResourcesResponse:
+    return request.app.state.host_resources.snapshot(period, day_start)
 
 
 @app.get("/api/containers", response_model=list[ContainerInfo], dependencies=[Depends(require_auth)])

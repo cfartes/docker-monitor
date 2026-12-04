@@ -7,14 +7,23 @@ const METRICS = [
 ];
 const percent = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 });
 const date = new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-digit" });
+const hour = new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit" });
 const eventDate = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short" });
 const GIB = 1024 ** 3;
 const PLOT_PADDING = 4;
+const PERIODS = [
+  ["today", "Dia atual"],
+  ["3", "3 dias"],
+  ["7", "7 dias"],
+  ["15", "15 dias"],
+  ["30", "30 dias"],
+];
 
-function UsageChart({ label, metric, data, start, end }) {
+function UsageChart({ label, metric, data, start, end, today }) {
   const canvasRef = useRef(null);
   const [selectedTime, setSelectedTime] = useState(null);
   const selected = data.find((point) => point.timestamp === selectedTime);
+  const axisFormat = today ? hour : date;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -31,7 +40,7 @@ function UsageChart({ label, metric, data, start, end }) {
       const styles = getComputedStyle(canvas);
       const padding = PLOT_PADDING;
       const plotHeight = height - 2 * padding;
-      const xFor = (timestamp) => padding + Math.max(0, (timestamp - start) / (end - start)) * (width - 2 * padding);
+      const xFor = (timestamp) => padding + Math.max(0, (timestamp - start) / Math.max(1, end - start)) * (width - 2 * padding);
       const yFor = (value) => padding + (1 - value / 100) * plotHeight;
 
       context.strokeStyle = styles.getPropertyValue("--border").trim();
@@ -97,8 +106,8 @@ function UsageChart({ label, metric, data, start, end }) {
         />
       </div>
       <div className="resource-chart-dates meta">
-        <span>{date.format(start * 1000)}</span>
-        <span>{date.format(end * 1000)}</span>
+        <span>{axisFormat.format(start * 1000)}</span>
+        <span>{axisFormat.format(end * 1000)}</span>
       </div>
       <p className="meta">
         {selected
@@ -109,7 +118,7 @@ function UsageChart({ label, metric, data, start, end }) {
   );
 }
 
-function ResourceCard({ metric, label, snapshot }) {
+function ResourceCard({ metric, label, snapshot, period }) {
   const latest = snapshot?.current;
   const total = metric === "cpu" ? null : latest?.[`${metric}_total`];
   const used = metric === "cpu" ? null : latest?.[`${metric}_used`];
@@ -124,16 +133,18 @@ function ResourceCard({ metric, label, snapshot }) {
           : metric === "cpu" ? "Uso total da VPS" : metric === "disk" ? "Sistema de arquivos monitorado" : "RAM da VPS"}
       </p>
       {snapshot && (
-        <UsageChart label={label} metric={metric} data={snapshot.history} start={snapshot.window_start} end={snapshot.window_end} />
+        <UsageChart key={period} label={label} metric={metric} data={snapshot.history}
+          start={snapshot.window_start} end={snapshot.window_end} today={period === "today"} />
       )}
     </article>
   );
 }
 
 export default function HostResources({ token, revision }) {
+  const [period, setPeriod] = useState("15");
   const [result, setResult] = useState(null);
   const [error, setError] = useState(null);
-  const snapshot = result?.token === token ? result.data : null;
+  const snapshot = result?.token === token && result.period === period ? result.data : null;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -142,7 +153,13 @@ export default function HostResources({ token, revision }) {
     async function refresh() {
       try {
         const headers = token.trim() ? { Authorization: `Bearer ${token.trim()}` } : {};
-        const response = await fetch("/api/host/resources", { headers, signal: controller.signal });
+        const params = new URLSearchParams({ period });
+        if (period === "today") {
+          const midnight = new Date();
+          midnight.setHours(0, 0, 0, 0);
+          params.set("day_start", Math.floor(midnight.getTime() / 1000));
+        }
+        const response = await fetch(`/api/host/resources?${params}`, { headers, signal: controller.signal });
         if (response.status === 401) {
           if (!controller.signal.aborted) setResult(null);
           throw new Error("Confira o token da API para consultar os recursos da VPS.");
@@ -150,11 +167,11 @@ export default function HostResources({ token, revision }) {
         if (!response.ok) throw new Error("Falha ao atualizar os recursos da VPS.");
         const data = await response.json();
         if (!controller.signal.aborted) {
-          setResult({ token, data });
+          setResult({ token, period, data });
           setError(null);
         }
       } catch (requestError) {
-        if (!controller.signal.aborted) setError({ token, message: requestError.message });
+        if (!controller.signal.aborted) setError({ token, period, message: requestError.message });
       } finally {
         if (!controller.signal.aborted) timer = window.setTimeout(refresh, 30000);
       }
@@ -165,25 +182,27 @@ export default function HostResources({ token, revision }) {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [token, revision]);
+  }, [token, revision, period]);
 
-  const currentError = error?.token === token ? error.message : null;
+  const currentError = error?.token === token && error.period === period ? error.message : null;
   return (
     <section className="host-resources" aria-labelledby="host-resources-heading">
       <div className="host-resources-heading">
         <h2 id="host-resources-heading">Recursos da VPS</h2>
-        <span className="meta">
-          {snapshot?.current
-            ? `Última amostra em ${eventDate.format(snapshot.current.timestamp * 1000)} · últimos 15 dias`
-            : "Últimos 15 dias"}
-        </span>
+        {snapshot?.current && <span className="meta">Última amostra em {eventDate.format(snapshot.current.timestamp * 1000)}</span>}
+        <label className="resource-period">
+          <span className="meta">Período</span>
+          <select value={period} onChange={(event) => setPeriod(event.target.value)}>
+            {PERIODS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        </label>
       </div>
       {currentError && <p className="error" role="status">{currentError}</p>}
       {!snapshot && !currentError && <p className="meta">Carregando métricas...</p>}
       {snapshot?.status === "collecting" && <p className="meta">Aguardando a primeira amostra da VPS.</p>}
       {snapshot?.status === "unavailable" && <p className="error" role="status">Coleta de recursos da VPS indisponível.</p>}
       <div className="grid resource-grid">
-        {METRICS.map((metric) => <ResourceCard key={metric.key} metric={metric.key} label={metric.label} snapshot={snapshot} />)}
+        {METRICS.map((metric) => <ResourceCard key={metric.key} metric={metric.key} label={metric.label} snapshot={snapshot} period={period} />)}
       </div>
     </section>
   );
