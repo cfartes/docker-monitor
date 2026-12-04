@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { requestAI } from "./aiApi.js";
 
-export default function DiagnosisDialog({ container, token, eventLabels, onClose }) {
+export default function DiagnosisDialog({ container, token, eventLabels, onRestart, onClose }) {
   const dialogRef = useRef(null);
   const aiRequest = useRef(null);
   const [diagnosis, setDiagnosis] = useState(null);
   const [error, setError] = useState("");
   const [ai, setAI] = useState({ pending: false, result: null, error: "" });
+  const [restart, setRestart] = useState(null);
+  const [restarting, setRestarting] = useState(false);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -45,6 +47,7 @@ export default function DiagnosisDialog({ container, token, eventLabels, onClose
     const controller = new AbortController();
     aiRequest.current = controller;
     setAI({ pending: true, result: null, error: "" });
+    setRestart(null);
     try {
       const result = await requestAI(`diagnosis/${encodeURIComponent(container.id)}`, token, controller.signal, "POST");
       if (!controller.signal.aborted) setAI({ pending: false, result, error: "" });
@@ -53,15 +56,35 @@ export default function DiagnosisDialog({ container, token, eventLabels, onClose
     }
   }
 
+  async function approveRestart(proposal) {
+    setRestarting(true);
+    const controller = new AbortController();
+    aiRequest.current = controller;
+    try {
+      const result = await requestAI(`restart/${encodeURIComponent(container.id)}`, token, controller.signal, "POST", {
+        proposal_id: proposal.id,
+      });
+      if (!controller.signal.aborted) {
+        setRestart({ result });
+        onRestart();
+      }
+    } catch (requestError) {
+      if (!controller.signal.aborted) setRestart({ error: requestError.message });
+    } finally {
+      if (!controller.signal.aborted) setRestarting(false);
+    }
+  }
+
   return (
-    <dialog ref={dialogRef} className="diagnosis-dialog panel" aria-labelledby="diagnosis-title" onClose={onClose}>
+    <dialog ref={dialogRef} className="diagnosis-dialog panel" aria-labelledby="diagnosis-title"
+      onCancel={(event) => { if (restarting) event.preventDefault(); }} onClose={onClose}>
       <header className="diagnosis-header">
         <div>
           <h2 id="diagnosis-title">Diagnóstico do container</h2>
           <p className="meta">{diagnosis?.container_name ?? container.name} · {diagnosis?.state ?? container.state}</p>
         </div>
         <form method="dialog">
-          <button type="submit" className="view-btn">Fechar</button>
+          <button type="submit" className="view-btn" disabled={restarting}>Fechar</button>
         </form>
       </header>
       {!diagnosis && !error && <p role="status">Analisando o estado, os logs e os eventos do container...</p>}
@@ -83,7 +106,7 @@ export default function DiagnosisDialog({ container, token, eventLabels, onClose
           )}
           {!diagnosis.logs_available && <p className="meta">Sem saída recente do container disponível para análise.</p>}
           <section className="diagnosis-events ai-recommendation" aria-label="Análise com IA">
-            <button type="button" className="view-btn" disabled={ai.pending} onClick={analyzeWithAI}>
+            <button type="button" className="view-btn" disabled={ai.pending || restarting} onClick={analyzeWithAI}>
               {ai.pending ? "Consultando a IA..." : "Analisar com IA"}
             </button>
             <p className="meta">Envia um resumo do diagnóstico ao provedor configurado.</p>
@@ -93,6 +116,26 @@ export default function DiagnosisDialog({ container, token, eventLabels, onClose
                 <h3>Recomendação da IA</h3>
                 <p className="meta">{ai.result.model}</p>
                 <p>{ai.result.analysis}</p>
+                {ai.result.proposal && !restart && (
+                  <div className="card">
+                    <h3>Reinício proposto</h3>
+                    <p>O serviço <strong>{ai.result.proposal.container_name}</strong> pode ficar indisponível por alguns instantes.</p>
+                    <button type="button" disabled={restarting} onClick={() => approveRestart(ai.result.proposal)}>
+                      {restarting ? "Reiniciando..." : "Confirmar reinício"}
+                    </button>
+                  </div>
+                )}
+                {restart?.error && <p className="error" role="alert">{restart.error}</p>}
+                {restart?.result && (
+                  <div role="status">
+                    <p>O Docker concluiu o reinício.</p>
+                    <p className="meta">
+                      {restart.result.health === "healthy"
+                        ? "O health check confirmou que o container voltou saudável."
+                        : "A recuperação ainda não foi confirmada. Acompanhe o estado no painel."}
+                    </p>
+                  </div>
+                )}
               </div>
             )}
           </section>

@@ -11,6 +11,7 @@ from .ai_settings import (
     AIRecommendation, AISettings, AISettingsStore, ModelOption, ModelRequest, ProviderError, SaveSettings,
     generate_recommendation, list_models,
 )
+from .assisted_restart import RestartApproval, RestartProposals, RestartResult, restart_is_eligible
 from .config import get_settings
 from .container_diagnosis import analyze_container
 from .docker_events import DockerEventCollector
@@ -121,10 +122,59 @@ def get_ai_recommendation(container_id: str) -> AIRecommendation:
     if not credentials:
         raise HTTPException(status_code=409, detail="Salve um provedor e um modelo em Configurar IA.")
     diagnosis = get_container_diagnosis(container_id)
+    candidate = None
+    if [finding.title for finding in diagnosis.findings] == ["Health check falhou"]:
+        try:
+            service = DockerService(timeout=8)
+            with closing(service.client):
+                container = service.client.containers.get(container_id)
+                if restart_is_eligible(container, diagnosis):
+                    candidate = (container.id, container.name, container.attrs["State"]["StartedAt"])
+        except (DockerException, RequestException):
+            pass
     try:
-        return generate_recommendation(*credentials, diagnosis)
+        recommendation = generate_recommendation(*credentials, diagnosis, restart_eligible=candidate is not None)
     except ProviderError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    decision, _, text = recommendation.analysis.partition("\n")
+    if decision.strip() in {"ACAO: REINICIAR", "ACAO: NENHUMA"} and text.strip():
+        recommendation.analysis = text.strip()
+        if candidate and decision.strip() == "ACAO: REINICIAR":
+            recommendation.proposal = RestartProposals().offer(*candidate)
+    return recommendation
+
+
+@app.post(
+    "/api/ai/restart/{container_id}",
+    response_model=RestartResult,
+    dependencies=[Depends(require_ai_auth)],
+)
+def approve_ai_restart(request: Request, container_id: str, approval: RestartApproval) -> RestartResult:
+    try:
+        service = DockerService(timeout=20)
+        with closing(service.client):
+            history = get_action_history_service()
+            container = service.client.containers.get(container_id)
+            diagnosis = analyze_container(service, history, container.id)
+            container.reload()
+            if not restart_is_eligible(container, diagnosis) or not RestartProposals().claim(
+                approval.proposal_id, container.id, container.attrs["State"]["StartedAt"],
+            ):
+                raise HTTPException(status_code=409, detail="A proposta expirou, já foi usada ou o estado do container mudou. Faça uma nova análise.")
+
+            result = perform_container_action(request, service, history, container.id, "restart", assisted=True)
+            try:
+                container.reload()
+                state = container.attrs.get("State") or {}
+                return RestartResult(message=result.message, state=state.get("Status"),
+                                     health=(state.get("Health") or {}).get("Status"))
+            except (DockerException, RequestException):
+                return RestartResult(message=result.message)
+    except NotFound as exc:
+        raise HTTPException(status_code=404, detail="Container não encontrado.") from exc
+    except (DockerException, RequestException) as exc:
+        raise HTTPException(status_code=503, detail="O Docker não respondeu à operação.") from exc
 
 
 @app.get("/api/health")
@@ -195,7 +245,16 @@ def run_container_action(request: Request, container_id: str, action: str) -> Co
 
     service = get_docker_service()
     history_service = get_action_history_service()
+    return perform_container_action(request, service, history_service, container_id, normalized_action)
+
+
+def perform_container_action(
+    request: Request, service: DockerService, history_service: ActionHistoryService,
+    container_id: str, normalized_action: str, *, assisted: bool = False,
+) -> ContainerActionResponse:
     success, message, container_name = service.run_action(action=normalized_action, container_id=container_id)
+    if assisted:
+        message = f"Reinício assistido por IA, aprovado no painel. {message}"
 
     history_service.log_action(
         timestamp=datetime.now(timezone.utc).isoformat(),

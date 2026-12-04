@@ -10,6 +10,7 @@ import requests
 from pydantic import BaseModel, Field, SecretStr
 
 from .config import get_settings
+from .assisted_restart import RestartProposal
 from .schemas import ContainerDiagnosis
 
 Provider = Literal["openai", "anthropic", "gemini"]
@@ -56,6 +57,7 @@ class AIRecommendation(BaseModel):
     provider: Provider
     model: str
     analysis: str
+    proposal: RestartProposal | None = None
 
 
 class ProviderError(Exception):
@@ -205,6 +207,7 @@ def gemini_text(result: dict) -> str:
 
 def generate_recommendation(
     provider: Provider, model: str, api_key: str, diagnosis: ContainerDiagnosis,
+    restart_eligible: bool = False,
 ) -> AIRecommendation:
     instructions = (
         "Você analisa incidentes do Docker em português brasileiro. "
@@ -212,9 +215,11 @@ def generate_recommendation(
         "Diferencie causa provável de fatos, indique o que verificar primeiro e proponha uma correção reversível. "
         "Se as evidências não bastarem, diga o que falta. Não presuma dependências só pelo nome do serviço. "
         "Não sugira excluir volumes, trocar credenciais, desativar controles ou executar mudanças destrutivas. "
-        "Responda em texto breve, com até três parágrafos."
+        "Responda em texto breve, com até três parágrafos. "
+        "Use na primeira linha exatamente ACAO: REINICIAR se o reinício estiver autorizado neste diagnóstico, "
+        "houver evidência de uma falha transitória e o reinício fizer sentido; caso contrário use ACAO: NENHUMA."
     )
-    data = diagnosis.model_dump_json()
+    data = diagnosis.model_dump_json() + f"\nReinício elegível para aprovação humana: {restart_eligible}."
     if provider == "openai":
         result = provider_request("POST", provider, api_key, "/responses", json={
             "model": model, "instructions": instructions, "input": data, "max_output_tokens": 900, "store": False,

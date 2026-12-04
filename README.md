@@ -62,7 +62,21 @@ permissão `0600` no Linux. A API do painel não devolve as chaves.
 Em **Analisar → Analisar com IA**, o backend envia ao provedor ativo um resumo
 dos sinais reconhecidos, com o nome do container e os eventos recentes. Logs
 brutos e credenciais ficam fora do resumo. A recomendação aparece no painel
-para revisão e nenhuma ação é executada por essa consulta.
+para revisão.
+
+Para habilitar o reinício assistido em um serviço específico, adicione ao Compose
+desse serviço:
+
+```yaml
+labels:
+  com.docker-monitor.assisted-restart: "true"
+```
+
+O painel oferece **Confirmar reinício** quando o container autorizado está em
+execução, a única falha identificada é o health check e a IA recomenda o reinício.
+A proposta vale por cinco minutos e pode ser usada uma vez. O backend reconfirma
+o estado do container antes de agir, limita os reinícios assistidos a um por
+instância a cada 15 minutos e registra a execução na linha do tempo.
 
 ## Recursos da VPS
 
@@ -131,6 +145,7 @@ reconstrói a stack existente e verifica a saúde da API. A configuração em
 - `GET /api/containers/{container_id}/diagnosis`
 - `GET /api/ai/settings` e `PUT /api/ai/settings`
 - `POST /api/ai/models` e `POST /api/ai/diagnosis/{container_id}`
+- `POST /api/ai/restart/{container_id}` (confirma uma proposta de reinício)
 - `POST /api/containers/{container_id}/start`
 - `POST /api/containers/{container_id}/stop`
 - `POST /api/containers/{container_id}/restart`

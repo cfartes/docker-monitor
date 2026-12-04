@@ -615,6 +615,10 @@ export default function App() {
           container={diagnosisContainer}
           token={token}
           eventLabels={DOCKER_EVENT_LABELS}
+          onRestart={() => {
+            fetchContainers();
+            setRefreshRevision((current) => current + 1);
+          }}
           onClose={() => setDiagnosisContainer(null)}
         />
       )}
